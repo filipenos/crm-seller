@@ -99,6 +99,9 @@ import {
 } from './services/events'
 import {
   adjustCompositionStock,
+  commercialCompositionDetail,
+  compositionCommercialCatalog,
+  compositionPricingOptions,
   compositionSummary,
   createCompositionItem,
   createCompositionKitSize,
@@ -312,7 +315,10 @@ export function registerIpcHandlers(onDatabaseReady: (reset?: boolean) => Promis
   ipcMain.handle('fabricacao:consumoDoPedido', (_e, orderSn: string) => consumoDoPedidoAsync(orderSn))
 
   // Composição independente de pedidos e da Shopee.
-  ipcMain.handle('composicao:resumo', () => compositionSummary())
+  ipcMain.handle('composicao:resumo', (_e, scope: Parameters<typeof compositionSummary>[0]) => compositionSummary(scope))
+  ipcMain.handle('composicao:opcoesPrecificacao', () => compositionPricingOptions())
+  ipcMain.handle('composicao:catalogoComercial', () => compositionCommercialCatalog())
+  ipcMain.handle('composicao:detalheComercial', (_e, opcaoId: string) => commercialCompositionDetail(opcaoId))
   ipcMain.handle('composicao:criarItem', (_e, input: Parameters<typeof createCompositionItem>[0]) =>
     createCompositionItem(input)
   )
@@ -350,8 +356,8 @@ export function registerIpcHandlers(onDatabaseReady: (reset?: boolean) => Promis
   ipcMain.handle('composicao:ajustarEstoque', (_e, input: Parameters<typeof adjustCompositionStock>[0]) =>
     adjustCompositionStock(input)
   )
-  ipcMain.handle('composicao:preverProducao', (_e, itemId: number, quantidade: number) =>
-    previewCompositionProduction(itemId, quantidade)
+  ipcMain.handle('composicao:preverProducao', (_e, itemId: number, quantidade: number, kitSizeId?: number | null) =>
+    previewCompositionProduction(itemId, quantidade, kitSizeId)
   )
   ipcMain.handle('composicao:registrarLote', (_e, input: Parameters<typeof createCompositionProductionLot>[0]) =>
     createCompositionProductionLot(input)

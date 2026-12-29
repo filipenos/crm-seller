@@ -9,8 +9,10 @@ import SettingsPage from './pages/SettingsPage'
 import BarraProgresso from './components/BarraProgresso'
 import DatabaseSetupPage from './pages/DatabaseSetupPage'
 import OrdersSyncPage from './pages/OrdersSyncPage'
+import ShopeePricingPage from './pages/ShopeePricingPage'
+import type { ShopeePricingStart } from '@shared/shopee-pricing/simulation'
 
-type Page = 'home' | 'orders' | 'produtos' | 'producao' | 'activity' | 'settings'
+type Page = 'home' | 'orders' | 'produtos' | 'preco-shopee' | 'producao' | 'activity' | 'settings'
 
 export default function App(): React.JSX.Element {
   const [database, setDatabase] = useState<{
@@ -20,6 +22,7 @@ export default function App(): React.JSX.Element {
     shopeeShopId?: string | null
   } | null>(null)
   const [page, setPage] = useState<Page>('home')
+  const [shopeePricingStart, setShopeePricingStart] = useState<ShopeePricingStart | null>(null)
   const [status, setStatus] = useState<ShopeeConnectionStatus | null>(null)
   const [lastSync, setLastSync] = useState<SyncResult | null>(null)
   const [dataVersion, setDataVersion] = useState(0)
@@ -112,6 +115,12 @@ export default function App(): React.JSX.Element {
           <button className={page === 'produtos' ? 'active' : ''} onClick={() => setPage('produtos')}>
             Produtos
           </button>
+          <button className={page === 'preco-shopee' ? 'active' : ''} onClick={() => {
+            setShopeePricingStart(null)
+            setPage('preco-shopee')
+          }}>
+            Preço Shopee
+          </button>
           <button className={page === 'producao' ? 'active' : ''} onClick={() => setPage('producao')}>
             Composição
           </button>
@@ -172,7 +181,13 @@ export default function App(): React.JSX.Element {
         {page === 'orders' && (syncActive
           ? <OrdersSyncPage progress={syncProgress} starting={syncStarting} />
           : <OrdersPage dataVersion={dataVersion} />)}
-        {page === 'produtos' && <ProdutosPage dataVersion={dataVersion} />}
+        {page === 'produtos' && <ProdutosPage dataVersion={dataVersion} onSimularShopee={(cenario) => {
+          setShopeePricingStart(cenario)
+          setPage('preco-shopee')
+        }} />}
+        {page === 'preco-shopee' && (
+          <ShopeePricingPage key={shopeePricingStart?.kit.id ?? 'avulso'} inicio={shopeePricingStart} />
+        )}
         {page === 'producao' && <ProducaoPage dataVersion={dataVersion} />}
         {page === 'activity' && (
           <ActivityPage dataVersion={dataVersion} onSeen={() => void refreshUnseen()} />

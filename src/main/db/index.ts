@@ -133,8 +133,10 @@ export async function prepareTursoDatabaseAsync(
     const currentVersion = Number(row.version)
     if (currentVersion < MIGRATION_COUNT) onProgress('Preparando as tabelas do banco…')
     for (let i = currentVersion; i < MIGRATION_COUNT; i++) {
-      for (const statement of migrationStatements(i)) await run(statement)
-      await run('INSERT INTO schema_migrations (version) VALUES (?)', [i + 1])
+      await candidate.batch([
+        ...migrationStatements(i).map((sql) => ({ sql })),
+        { sql: 'INSERT INTO schema_migrations (version) VALUES (?)', parameters: [i + 1] }
+      ])
       onProgress(`Aplicando migrações… ${i + 1}/${MIGRATION_COUNT}`)
     }
     onProgress('Verificando se o banco está pronto…')

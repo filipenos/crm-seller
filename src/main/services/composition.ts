@@ -3,13 +3,20 @@ import { getAsyncDb } from '../db'
 import {
   TIPOS_ITEM_COMPOSICAO,
   UNIDADES,
+  type CatalogoComercialComposicao,
   type CompraComposicao,
   type ConsumoProducao,
+  type DetalheComposicaoComercial,
+  type FonteCustoComposicao,
   type ItemComposicao,
+  type LinhaComposicaoComercial,
   type LoteProducaoComposicao,
   type MovimentoComposicao,
+  type OpcaoPrecificacao,
+  type ParteVariacaoInput,
   type ResumoComposicao,
   type TamanhoKitComposicao,
+  type TamanhoKitInput,
   type TipoItemComposicao,
   type Unidade,
   type VarianteComposicao
@@ -21,9 +28,10 @@ interface ItemRow {
   name: string
   kind: TipoItemComposicao
   unit: Unidade
-  sellable: number
   stock_controlled: number
   reference_cost: number | null
+  cost_source: FonteCustoComposicao | null
+  archived: number
   waste_percent: number
   notes: string | null
 }
@@ -46,7 +54,108 @@ interface VariantRow {
 
 interface CostResult {
   value: number | null
-  incomplete: boolean
+  pending: string[]
+}
+
+interface KitSizeRow {
+  id: number
+  kit_item_id: number
+  total_units: number
+  multiplier: number
+  packaging_item_id: number | null
+  packaging_override_part_id: number | null
+  packaging_override_quantity: number | null
+  variant_name: string | null
+  recipe: ParteVariacaoInput[]
+}
+
+const itemQuery = { sql: `SELECT id, slug, name,
+  CASE WHEN is_product = 1 THEN 'PRODUTO' ELSE kind END AS kind, unit, stock_controlled,
+  reference_cost, cost_source, archived, waste_percent, notes FROM composition_items ORDER BY kind, name` }
+const partQuery = { sql: `SELECT id, parent_item_id, child_item_id, quantity, position
+  FROM composition_parts ORDER BY parent_item_id, position, id` }
+const averageCostQuery = { sql: `SELECT item_id, SUM(total + shipping) / SUM(quantity) AS average_cost
+  FROM composition_purchases GROUP BY item_id` }
+const kitSizeQuery = { sql: `SELECT id, kit_item_id, total_units, multiplier, packaging_item_id,
+  packaging_override_part_id, packaging_override_quantity, variant_name,
+  (SELECT json_group_array(json_object('itemId', p.child_item_id, 'quantidade', p.quantity))
+    FROM (SELECT child_item_id, quantity FROM composition_size_parts
+      WHERE size_id = s.id ORDER BY position) p) AS recipe_json
+  FROM composition_kit_sizes s WHERE commercial = 1 ORDER BY total_units` }
+
+function kitSizeRows(rows: unknown[]): KitSizeRow[] {
+  return (rows as (Omit<KitSizeRow, 'recipe'> & { recipe_json: string })[]).map(({ recipe_json, ...row }) =>
+    ({ ...row, recipe: JSON.parse(recipe_json) as ParteVariacaoInput[] }))
+}
+
+function variationParts(size: KitSizeRow): { child_item_id: number; quantity: number | null }[] {
+  return size.recipe.map((part) => ({ child_item_id: part.itemId, quantity: part.quantidade }))
+}
+
+function averageCosts(rows: unknown[]): Map<number, number> {
+  return new Map((rows as { item_id: number; average_cost: number }[]).map((row) => [row.item_id, row.average_cost]))
+}
+
+function summarizeCost(value: number | null, pending: string[]): {
+  custoEstimado: number | null
+  custoIncompleto: boolean
+  pendencias: string[]
+} {
+  return {
+    custoEstimado: value === null ? null : round(value, 6),
+    custoIncompleto: pending.length > 0,
+    pendencias: [...new Set(pending)].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }
+}
+
+function costSource(item: ItemRow, average: number | undefined): FonteCustoComposicao {
+  return item.cost_source ?? (average === undefined ? 'BASE' : 'MEDIA')
+}
+
+function materialCost(item: ItemRow, average: number | undefined): number | null {
+  return costSource(item, average) === 'BASE' ? item.reference_cost : average ?? null
+}
+
+function packagingParts(parts: PartRow[], size: KitSizeRow): PartRow[] {
+  if (size.packaging_override_part_id === null) return parts
+  return parts.map((part) => part.id === size.packaging_override_part_id
+    ? { ...part, quantity: size.packaging_override_quantity } : part)
+}
+
+function kitSizeCost(
+  size: KitSizeRow, costs: Map<number, CostResult>, items: Map<number, ItemRow>, parts: Map<number, PartRow[]>
+) {
+  if (size.variant_name !== null) {
+    const product = items.get(size.kit_item_id)!
+    const recipe = variationParts(size)
+    const bags = recipe.filter((part) => items.get(part.child_item_id)?.slug === 'saquinho-individual')
+    const components = [...(parts.get(product.id) ?? []), ...recipe.filter((part) => !bags.includes(part))]
+    const getCost = (id: number): CostResult => costs.get(id) ?? { value: null, pending: ['Componente indisponível'] }
+    const pieces = sumRecipe(components, product.waste_percent, items, getCost)
+    const packaging = sumRecipe(bags, 0, items, getCost)
+    return {
+      ...summarizeCost(pieces.value === null && packaging.value === null ? null
+        : (pieces.value ?? 0) + (packaging.value ?? 0), [...pieces.pending, ...packaging.pending]),
+      custoPecas: pieces.value === null ? null : round(pieces.value, 6),
+      custoEmbalagem: packaging.value === null ? null : round(packaging.value, 6)
+    }
+  }
+  const base = costs.get(size.kit_item_id)!
+  const packagingItem = size.packaging_item_id === null ? undefined : items.get(size.packaging_item_id)
+  const packaging = !packagingItem ? null
+    : size.packaging_override_part_id === null ? costs.get(packagingItem.id)
+    : sumRecipe(packagingParts(parts.get(packagingItem.id) ?? [], size), packagingItem.waste_percent, items,
+      (id) => costs.get(id) ?? { value: null, pending: ['Componente indisponível'] })
+  const piecesCost = base.value === null ? null : base.value * size.multiplier
+  const packagingCost = packaging?.value ?? null
+  return {
+    ...summarizeCost(
+      piecesCost === null && packagingCost === null ? null : (piecesCost ?? 0) + (packagingCost ?? 0),
+      [...base.pending, ...(packaging?.pending ?? [])]
+    ),
+    custoPecas: piecesCost === null ? null : round(piecesCost, 6),
+    custoEmbalagem: packagingCost === null ? null : round(packagingCost, 6)
+  }
 }
 
 function round(value: number, decimals = 4): number {
@@ -61,6 +170,11 @@ function positive(value: number, label: string): number {
 function nonNegative(value: number, label: string): number {
   if (!Number.isFinite(value) || value < 0) throw new Error(`${label} não pode ser negativo.`)
   return value
+}
+
+function validateCostSource(source: FonteCustoComposicao): FonteCustoComposicao {
+  if (source !== 'BASE' && source !== 'MEDIA') throw new Error('Escolha uma fonte de custo válida.')
+  return source
 }
 
 function requiredName(value: string): string {
@@ -81,144 +195,102 @@ function validUnit(value: string): Unidade {
   return value as Unidade
 }
 
-async function ensureItem(input: {
-  slug: string
-  name: string
-  kind: TipoItemComposicao
-  unit: Unidade
-  sellable?: boolean
-  stockControlled?: boolean
-  referenceCost?: number
-}): Promise<number> {
-  const db = getAsyncDb()
-  const now = Date.now()
-  const insert = await db.prepare(
-    `INSERT INTO composition_items
-      (slug, name, kind, unit, sellable, stock_controlled, reference_cost, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO NOTHING`
-  )
-  await insert.run([
-    input.slug, input.name, input.kind, input.unit, input.sellable ? 1 : 0,
-    input.stockControlled ? 1 : 0, input.referenceCost ?? null, now, now
-  ])
-  const select = await db.prepare('SELECT id FROM composition_items WHERE slug = ?')
-  const item = (await select.get([input.slug])) as { id: number }
-  const variant = await db.prepare(
-    `INSERT INTO composition_variants (item_id, name) VALUES (?, 'Padrão')
-     ON CONFLICT(item_id, name) DO NOTHING`
-  )
-  await variant.run([item.id])
-  return item.id
-}
-
-async function ensurePart(parentId: number, childId: number, quantity: number | null, position: number): Promise<void> {
-  const statement = await getAsyncDb().prepare(
-    `INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
-     VALUES (?, ?, ?, ?) ON CONFLICT(parent_item_id, child_item_id) DO NOTHING`
-  )
-  await statement.run([parentId, childId, quantity, position])
-}
-
-/** Cadastra somente a estrutura conhecida; nunca sobrescreve ajustes posteriores. */
-export async function ensureDefaultComposition(): Promise<boolean> {
-  const db = getAsyncDb()
-  const countStatement = await db.prepare('SELECT COUNT(*) AS n FROM composition_items')
-  const count = (await countStatement.get([])) as { n: number }
-  if (count.n > 0) return false
-
-  const papel = await ensureItem({ slug: 'papel', name: 'Papel', kind: 'MATERIA_PRIMA', unit: 'folha', stockControlled: true })
-  const cola = await ensureItem({ slug: 'cola', name: 'Cola', kind: 'MATERIA_PRIMA', unit: 'aplicação', stockControlled: true, referenceCost: 0.05 })
-  const tinta = await ensureItem({ slug: 'tinta', name: 'Tinta', kind: 'MATERIA_PRIMA', unit: 'aplicação', stockControlled: false, referenceCost: 0.05 })
-  const cetim9 = await ensureItem({ slug: 'fita-cetim-9', name: 'Fita cetim nº9', kind: 'MATERIA_PRIMA', unit: 'cm', stockControlled: true })
-  const cetim1 = await ensureItem({ slug: 'fita-cetim-1', name: 'Fita cetim nº1', kind: 'MATERIA_PRIMA', unit: 'cm', stockControlled: true })
-  const perola = await ensureItem({ slug: 'meia-perola', name: 'Meia pérola', kind: 'MATERIA_PRIMA', unit: 'un', stockControlled: true })
-  const saco = await ensureItem({ slug: 'saco', name: 'Saco', kind: 'MATERIA_PRIMA', unit: 'un', stockControlled: true })
-  const bolha = await ensureItem({ slug: 'plastico-bolha', name: 'Plástico bolha', kind: 'MATERIA_PRIMA', unit: 'm', stockControlled: true })
-  const saquinho = await ensureItem({ slug: 'saquinho-individual', name: 'Saquinho individual', kind: 'MATERIA_PRIMA', unit: 'un', stockControlled: true })
-  const etiqueta = await ensureItem({ slug: 'etiqueta', name: 'Etiqueta', kind: 'MATERIA_PRIMA', unit: 'un', stockControlled: true })
-
-  const laco = await ensureItem({ slug: 'laco', name: 'Laço', kind: 'COMPONENTE', unit: 'un' })
-  await ensurePart(laco, cetim9, 26, 1)
-  await ensurePart(laco, cetim1, 10, 2)
-  await ensurePart(laco, perola, 1, 3)
-
-  const boxes: number[] = []
-  for (const [slug, name, hasBow] of [
-    ['caixa-piramide', 'Caixa pirâmide', true],
-    ['caixa-milk', 'Caixa milk', true],
-    ['caixa-coracao', 'Caixa coração', false],
-    ['maleta-quadrada', 'Maleta quadrada', false],
-    ['maleta-redonda', 'Maleta redonda', false]
-  ] as const) {
-    const box = await ensureItem({ slug, name, kind: 'CAIXA', unit: 'un' })
-    boxes.push(box)
-    await ensurePart(box, papel, 1, 1)
-    await ensurePart(box, cola, 1, 2)
-    await ensurePart(box, tinta, 1, 3)
-    if (hasBow) await ensurePart(box, laco, 1, 4)
-  }
-
-  const shipping = await ensureItem({
-    slug: 'embalagem-envio', name: 'Embalagem para envio', kind: 'COMPONENTE', unit: 'un'
-  })
-  await ensurePart(shipping, saco, 1, 1)
-  await ensurePart(shipping, bolha, 1, 2)
-  await ensurePart(shipping, saquinho, 3, 3)
-  await ensurePart(shipping, etiqueta, 1, 4)
-
-  const kit = await ensureItem({
-    slug: 'kit-caixas', name: 'Kit de caixas', kind: 'KIT', unit: 'un', sellable: true,
-    stockControlled: true
-  })
-  for (let index = 0; index < boxes.length; index++) await ensurePart(kit, boxes[index], 1, index + 1)
-  const size = await db.prepare(
-    `INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier)
-     VALUES (?, ?, ?) ON CONFLICT(kit_item_id, total_units) DO NOTHING`
-  )
-  for (let total = 5; total <= 50; total += 5) await size.run([kit, total, total / 5])
-  return true
-}
-
 async function loadCore(): Promise<{
   itemRows: ItemRow[]
   partRows: PartRow[]
   variantRows: VariantRow[]
   averageByItem: Map<number, number>
+  kitSizes: KitSizeRow[]
 }> {
   const db = getAsyncDb()
-  const [itemRows, partRows, variantRows, costs] = await db.queryBatch([
-    { sql: `SELECT id, slug, name, kind, unit, sellable, stock_controlled,
-      reference_cost, waste_percent, notes FROM composition_items ORDER BY kind, name` },
-    { sql: `SELECT id, parent_item_id, child_item_id, quantity, position
-      FROM composition_parts ORDER BY parent_item_id, position, id` },
+  const [itemRows, partRows, variantRows, costs, sizes] = await db.queryBatch([
+    itemQuery,
+    partQuery,
     { sql: `SELECT v.id, v.item_id, v.name,
       COALESCE((SELECT SUM(m.quantity) FROM composition_stock_moves m
         WHERE m.item_id = v.item_id AND m.variant_id = v.id), 0) AS stock,
       (SELECT CASE WHEN SUM(p.quantity) > 0 THEN SUM(p.total + p.shipping) / SUM(p.quantity) END
         FROM composition_purchases p WHERE p.variant_id = v.id) AS average_cost
       FROM composition_variants v ORDER BY v.item_id, v.name` },
-    { sql: `SELECT item_id, SUM(total + shipping) / SUM(quantity) AS average_cost
-      FROM composition_purchases GROUP BY item_id` }
+    averageCostQuery,
+    kitSizeQuery
   ])
   return {
     itemRows: itemRows as ItemRow[],
     partRows: partRows as PartRow[],
     variantRows: variantRows as VariantRow[],
-    averageByItem: new Map((costs as { item_id: number; average_cost: number }[]).map((row) => [row.item_id, row.average_cost]))
+    averageByItem: averageCosts(costs),
+    kitSizes: kitSizeRows(sizes)
   }
+}
+
+function groupParts(partRows: PartRow[]): Map<number, PartRow[]> {
+  const partsByParent = new Map<number, PartRow[]>()
+  for (const part of partRows) {
+    const list = partsByParent.get(part.parent_item_id) ?? []
+    list.push(part)
+    partsByParent.set(part.parent_item_id, list)
+  }
+  return partsByParent
+}
+
+function sumRecipe(
+  parts: Pick<PartRow, 'child_item_id' | 'quantity'>[], waste: number, items: Map<number, ItemRow>, getCost: (id: number) => CostResult
+): CostResult {
+  let total = 0
+  let priced = false
+  const pending = new Set<string>()
+  for (const part of parts) {
+    if (part.quantity === null) {
+      pending.add(`Quantidade de ${items.get(part.child_item_id)?.name ?? 'um componente'}`)
+      continue
+    }
+    const child = getCost(part.child_item_id)
+    if (child.value !== null) {
+      total += child.value * part.quantity
+      priced = true
+    }
+    for (const name of child.pending) pending.add(name)
+  }
+  return { value: priced ? total * (1 + waste / 100) : null, pending: [...pending] }
+}
+
+function calculateCosts(
+  itemById: Map<number, ItemRow>,
+  partsByParent: Map<number, PartRow[]>,
+  averageByItem: Map<number, number>
+): Map<number, CostResult> {
+  const costs = new Map<number, CostResult>()
+  const calculate = (id: number, path: number[] = []): CostResult => {
+    const cached = costs.get(id)
+    if (cached) return cached
+    if (path.includes(id)) return { value: null, pending: ['Ciclo na composição'] }
+    const item = itemById.get(id)
+    if (!item) return { value: null, pending: ['Componente indisponível'] }
+    const parts = partsByParent.get(id) ?? []
+    if (parts.length === 0) {
+      const value = materialCost(item, averageByItem.get(id))
+      const result = { value, pending: value === null ? [item.name] : [] }
+      costs.set(id, result)
+      return result
+    }
+    const result = sumRecipe(parts, item.waste_percent, itemById, (childId) => calculate(childId, [...path, id]))
+    costs.set(id, result)
+    return result
+  }
+  for (const id of itemById.keys()) calculate(id)
+  return costs
 }
 
 function buildItems(core: Awaited<ReturnType<typeof loadCore>>): {
   items: ItemComposicao[]
   costs: Map<number, CostResult>
+  itemById: Map<number, ItemRow>
+  partsByParent: Map<number, PartRow[]>
 } {
   const itemById = new Map(core.itemRows.map((item) => [item.id, item]))
-  const partsByParent = new Map<number, PartRow[]>()
-  for (const part of core.partRows) {
-    const list = partsByParent.get(part.parent_item_id) ?? []
-    list.push(part)
-    partsByParent.set(part.parent_item_id, list)
-  }
+  const partsByParent = groupParts(core.partRows)
+  const costs = calculateCosts(itemById, partsByParent, core.averageByItem)
   const variantsByItem = new Map<number, VarianteComposicao[]>()
   for (const variant of core.variantRows) {
     const list = variantsByItem.get(variant.item_id) ?? []
@@ -226,63 +298,31 @@ function buildItems(core: Awaited<ReturnType<typeof loadCore>>): {
       id: variant.id,
       nome: variant.name,
       estoque: round(variant.stock, 3),
-      custoMedio: variant.average_cost === null ? null : round(variant.average_cost)
+      custoMedio: variant.average_cost === null ? null : round(variant.average_cost, 6)
     })
     variantsByItem.set(variant.item_id, list)
   }
-  const costs = new Map<number, CostResult>()
-  const calculate = (id: number, path: number[] = []): CostResult => {
-    const cached = costs.get(id)
-    if (cached) return cached
-    if (path.includes(id)) return { value: null, incomplete: true }
-    const item = itemById.get(id)
-    if (!item) return { value: null, incomplete: true }
-    const parts = partsByParent.get(id) ?? []
-    if (parts.length === 0) {
-      const value = core.averageByItem.get(id) ?? item.reference_cost
-      const result = { value: value === null || value === undefined ? null : round(value), incomplete: value === null || value === undefined }
-      costs.set(id, result)
-      return result
-    }
-    let total = 0
-    let priced = false
-    let incomplete = false
-    for (const part of parts) {
-      if (part.quantity === null) { incomplete = true; continue }
-      const child = calculate(part.child_item_id, [...path, id])
-      if (child.value === null) incomplete = true
-      else { total += child.value * part.quantity; priced = true }
-      incomplete ||= child.incomplete
-    }
-    const result = {
-      value: priced ? round(total * (1 + item.waste_percent / 100)) : null,
-      incomplete
-    }
-    costs.set(id, result)
-    return result
-  }
-  for (const item of core.itemRows) calculate(item.id)
 
-  const items = core.itemRows.map((item): ItemComposicao => {
-    const itemCost = costs.get(item.id) ?? { value: null, incomplete: true }
+  const items = core.itemRows.filter((item) => item.archived === 0).map((item): ItemComposicao => {
+    const itemCost = costs.get(item.id)!
     const variants = variantsByItem.get(item.id) ?? []
     return {
       id: item.id,
       nome: item.name,
       tipo: item.kind,
       unidade: item.unit,
-      vendavel: item.sellable === 1,
       controlaEstoque: item.stock_controlled === 1,
       custoReferencia: item.reference_cost,
+      fonteCusto: costSource(item, core.averageByItem.get(item.id)),
+      custoMedioCompras: core.averageByItem.get(item.id) ?? null,
       perdaPercentual: item.waste_percent,
       observacao: item.notes,
       estoque: round(variants.reduce((sum, variant) => sum + variant.estoque, 0), 3),
-      custoEstimado: itemCost.value,
-      custoIncompleto: itemCost.incomplete,
+      ...summarizeCost(itemCost.value, itemCost.pending),
       variantes: variants,
       partes: (partsByParent.get(item.id) ?? []).map((part) => {
         const child = itemById.get(part.child_item_id)!
-        const childCost = costs.get(part.child_item_id) ?? { value: null, incomplete: true }
+        const childCost = costs.get(part.child_item_id) ?? { value: null, pending: [] }
         return {
           id: part.id,
           itemId: part.child_item_id,
@@ -290,21 +330,162 @@ function buildItems(core: Awaited<ReturnType<typeof loadCore>>): {
           unidade: child.unit,
           quantidade: part.quantity,
           custo: part.quantity === null || childCost.value === null
-            ? null : round(part.quantity * childCost.value),
-          incompleto: part.quantity === null || childCost.incomplete || childCost.value === null
+            ? null : round(part.quantity * childCost.value, 6),
+          incompleto: part.quantity === null || childCost.pending.length > 0 || childCost.value === null
         }
       })
     }
   })
-  return { items, costs }
+  return { items, costs, itemById, partsByParent }
 }
 
-export async function compositionSummary(): Promise<ResumoComposicao> {
+export async function compositionCommercialCatalog(): Promise<CatalogoComercialComposicao> {
+  const [items, parts, averages, sizes] = await getAsyncDb().queryBatch([
+    itemQuery, partQuery, averageCostQuery, kitSizeQuery
+  ])
+  const itemById = new Map((items as ItemRow[]).map((item) => [item.id, item]))
+  const partsByParent = groupParts(parts as PartRow[])
+  const costs = calculateCosts(itemById, partsByParent, averageCosts(averages))
+  const shipping = [...itemById.values()].find((item) => item.slug === 'embalagem-envio-pedido')
+  const shippingCost = shipping ? costs.get(shipping.id) : undefined
+  const envioPorPedido = shippingCost ? summarizeCost(shippingCost.value, shippingCost.pending) : null
+  const kitSizesByItem = new Map<number, KitSizeRow[]>()
+  for (const size of kitSizeRows(sizes)) {
+    const kitSizes = kitSizesByItem.get(size.kit_item_id) ?? []
+    kitSizes.push(size)
+    kitSizesByItem.set(size.kit_item_id, kitSizes)
+  }
+  const opcoes = [...itemById.values()]
+    .filter((item) => item.archived === 0 && (item.kind === 'PRODUTO' || item.kind === 'CAIXA' || item.slug === 'laco-avulso'))
+    .sort((a, b) => Number(b.kind === 'PRODUTO') - Number(a.kind === 'PRODUTO'))
+    .flatMap((item): OpcaoPrecificacao[] => {
+      const cost = costs.get(item.id)!
+      const kitSizes = kitSizesByItem.get(item.id) ?? []
+      const produto = {
+        produtoId: item.id, produtoNome: item.name, produtoTipo: item.kind, vendavel: item.kind === 'PRODUTO'
+      }
+      if (kitSizes.length === 0) {
+        return [{
+          id: `item-${item.id}`, nome: item.name, unidade: item.unit,
+          ...produto, descricaoMontagem: '', tamanho: null, envioPorPedido: null,
+          totalUnidades: 1, temEmbalagem: false, custoPecas: null, custoEmbalagem: null,
+          ...summarizeCost(cost.value, cost.pending)
+        }]
+      }
+      return kitSizes.map((size) => ({
+        id: `tamanho-${size.id}`, nome: `${item.name} · ${size.variant_name ?? `${size.total_units} peças`}`, unidade: item.unit,
+        ...produto, descricaoMontagem: describeKit(item, size, itemById, partsByParent),
+        envioPorPedido: size.variant_name === null ? envioPorPedido : null,
+        totalUnidades: size.total_units, temEmbalagem: size.packaging_item_id !== null ||
+          size.recipe.some((part) => itemById.get(part.itemId)?.slug === 'saquinho-individual'),
+        tamanho: toKitInput(size),
+        ...kitSizeCost(size, costs, itemById, partsByParent)
+      }))
+    })
+  return { opcoes, envioPorPedido }
+}
+
+export async function compositionPricingOptions(): Promise<OpcaoPrecificacao[]> {
+  return (await compositionCommercialCatalog()).opcoes
+}
+
+function toKitInput(row: KitSizeRow): TamanhoKitInput & { id: number; nome: string; partes: ParteVariacaoInput[] } {
+  return {
+    id: row.id, nome: row.variant_name ?? `${row.total_units} peças`, partes: row.recipe,
+    totalUnidades: row.total_units, multiplicador: row.multiplier,
+    embalagemId: row.packaging_item_id, parteEmbalagemId: row.packaging_override_part_id,
+    quantidadeParteEmbalagem: row.packaging_override_quantity
+  }
+}
+
+function describeKit(
+  item: ItemRow, size: KitSizeRow, items: Map<number, ItemRow>, parts: Map<number, PartRow[]>
+): string {
+  if (size.variant_name !== null) {
+    return size.recipe.map(({ itemId, quantidade }) => {
+      const nome = items.get(itemId)?.name ?? 'Componente indisponível'
+      return quantidade === null ? nome : `${quantidade.toLocaleString('pt-BR')} × ${nome}`
+    }).join(' · ')
+  }
+  const piecesPerSet = size.total_units / size.multiplier
+  const recipe = parts.get(item.id) ?? []
+  const hasBoxKit = recipe.length === 1 && items.get(recipe[0].child_item_id)?.slug === 'kit-caixas'
+  const unit = hasBoxKit ? 'caixas' : 'peças'
+  const descriptions: string[] = []
+  if (size.multiplier > 1 && piecesPerSet > 1 && Number.isInteger(piecesPerSet) && Number.isInteger(size.multiplier)) {
+    descriptions.push(`${size.multiplier} conjuntos de ${piecesPerSet} ${unit}`)
+  }
+  if (size.packaging_item_id !== null) {
+    const bags = packagingParts(parts.get(size.packaging_item_id) ?? [], size)
+      .find((part) => items.get(part.child_item_id)?.slug === 'saquinho-individual')?.quantity
+    if (bags != null) descriptions.push(bags === 1 ? '1 saquinho transparente' : `${bags} saquinhos transparentes`)
+    else {
+      const packaging = items.get(size.packaging_item_id)
+      if (packaging) descriptions.push(packaging.name)
+    }
+  }
+  return descriptions.join(' · ')
+}
+
+export async function commercialCompositionDetail(optionId: string): Promise<DetalheComposicaoComercial> {
+  const option = typeof optionId === 'string' ? /^(item|tamanho)-([1-9]\d*)$/.exec(optionId) : null
+  const id = Number(option?.[2])
+  if (!option || !Number.isSafeInteger(id)) throw new Error('Opção de venda inválida.')
+
+  const [items, parts, sizes] = await getAsyncDb().queryBatch([itemQuery, partQuery, kitSizeQuery])
+  const itemById = new Map((items as ItemRow[]).map((item) => [item.id, item]))
+  const partsByParent = groupParts(parts as PartRow[])
+  const size = option[1] === 'tamanho' ? kitSizeRows(sizes).find((row) => row.id === id) : undefined
+  const product = itemById.get(size?.kit_item_id ?? id)
+  if ((option[1] === 'tamanho' && !size) || product?.kind !== 'PRODUTO' || product.archived !== 0) {
+    throw new Error('Esta opção não está à venda.')
+  }
+
+  const expand = (
+    itemId: number, quantity: number | null, path: number[], partMultiplier = 1, packagingSize?: KitSizeRow
+  ): LinhaComposicaoComercial => {
+    if (path.includes(itemId)) throw new Error('A composição contém um ciclo.')
+    const item = itemById.get(itemId)
+    if (!item) throw new Error('Componente não encontrado.')
+    const parts = partsByParent.get(itemId) ?? []
+    return {
+      itemId, nome: item.name, unidade: item.unit, quantidade: quantity,
+      partes: (packagingSize ? packagingParts(parts, packagingSize) : parts).map((part) => expand(
+        part.child_item_id,
+        part.quantity === null ? null : part.quantity * partMultiplier,
+        [...path, itemId]
+      ))
+    }
+  }
+
+  if (size && size.variant_name !== null) {
+    const details = (rows: { child_item_id: number; quantity: number | null }[]): LinhaComposicaoComercial[] =>
+      rows.map((part) => expand(part.child_item_id, part.quantity, [product.id]))
+    return {
+      pecas: details(variationParts(size)),
+      embalagem: [],
+      envioPorPedido: [],
+      itensComuns: details(partsByParent.get(product.id) ?? [])
+    }
+  }
+  const multiplier = size?.multiplier ?? 1
+  const pieces = expand(product.id, multiplier, [], multiplier)
+  const packaging = size?.packaging_item_id == null ? null : expand(size.packaging_item_id, 1, [], 1, size)
+  const shipping = [...itemById.values()].find((item) => item.slug === 'embalagem-envio-pedido')
+  return {
+    pecas: pieces.partes.length ? pieces.partes : [pieces],
+    embalagem: packaging === null ? [] : packaging.partes.length ? packaging.partes : [packaging],
+    envioPorPedido: shipping ? expand(shipping.id, 1, []).partes : []
+  }
+}
+
+export async function compositionSummary(
+  scope: 'cadastros' | 'compras' | 'operacao' = 'operacao'
+): Promise<ResumoComposicao> {
   const db = getAsyncDb()
   const core = await loadCore()
-  const { items, costs } = buildItems(core)
-  const [sizeRows, purchaseRows, moveRows, lotRows, consumptionRows] = await db.queryBatch([
-    { sql: 'SELECT id, kit_item_id, total_units, multiplier FROM composition_kit_sizes ORDER BY total_units' },
+  const { items, costs, itemById, partsByParent } = buildItems(core)
+  const historyQueries = [
     { sql: `SELECT p.id, p.item_id, i.name AS item_name, p.variant_id, v.name AS variant_name,
       p.quantity, p.total, p.shipping, p.bought_at, p.supplier
       FROM composition_purchases p JOIN composition_items i ON i.id = p.item_id
@@ -325,8 +506,12 @@ export async function compositionSummary(): Promise<ResumoComposicao> {
     { sql: `SELECT c.lot_id, c.item_id, i.name AS item_name, i.unit,
       c.variant_id, c.quantity, c.unit_cost, c.total_cost
       FROM composition_lot_consumptions c JOIN composition_items i ON i.id = c.item_id` }
-  ])
-  const typedSizeRows = sizeRows as { id: number; kit_item_id: number; total_units: number; multiplier: number }[]
+  ]
+  const history = scope === 'cadastros' ? [] : await db.queryBatch(
+    scope === 'compras' ? historyQueries.slice(0, 1) : historyQueries
+  )
+  const [purchaseRows = [], moveRows = [], lotRows = [], consumptionRows = []] = history
+
   const typedPurchaseRows = purchaseRows as {
       id: number; item_id: number; item_name: string; variant_id: number | null;
       variant_name: string | null; quantity: number; total: number; shipping: number;
@@ -362,19 +547,18 @@ export async function compositionSummary(): Promise<ResumoComposicao> {
     })
     consumptionsByLot.set(consumption.lot_id, list)
   }
-  const tamanhosKit: TamanhoKitComposicao[] = typedSizeRows.map((row) => ({
-    id: row.id,
+  const tamanhosKit: TamanhoKitComposicao[] = core.kitSizes.map((row) => ({
+    ...toKitInput(row),
     kitItemId: row.kit_item_id,
-    totalCaixas: row.total_units,
-    multiplicador: row.multiplier,
-    custoEstimado: costs.get(row.kit_item_id)?.value === null || costs.get(row.kit_item_id)?.value === undefined
-      ? null : round(costs.get(row.kit_item_id)!.value! * row.multiplier)
+    parteEmbalagemId: row.packaging_override_part_id,
+    quantidadeParteEmbalagem: row.packaging_override_quantity,
+    ...kitSizeCost(row, costs, itemById, partsByParent)
   }))
   const compras: CompraComposicao[] = typedPurchaseRows.map((row) => ({
     id: row.id, itemId: row.item_id, itemNome: row.item_name,
     varianteId: row.variant_id, varianteNome: row.variant_name,
     quantidade: row.quantity, valor: row.total, frete: row.shipping,
-    custoUnitario: round((row.total + row.shipping) / row.quantity),
+    custoUnitario: round((row.total + row.shipping) / row.quantity, 6),
     compradoEm: row.bought_at, fornecedor: row.supplier
   }))
   const movimentos: MovimentoComposicao[] = typedMoveRows.map((row) => ({
@@ -385,7 +569,7 @@ export async function compositionSummary(): Promise<ResumoComposicao> {
   const lotes: LoteProducaoComposicao[] = typedLotRows.map((row) => ({
     id: row.id, itemId: row.item_id, itemNome: row.item_name,
     varianteId: row.variant_id, varianteNome: row.variant_name,
-    tamanhoKitId: row.kit_size_id, totalCaixas: row.total_units, quantidade: row.quantity,
+    tamanhoKitId: row.kit_size_id, totalUnidades: row.total_units, quantidade: row.quantity,
     custoUnitarioEstimado: row.estimated_unit_cost, custoReal: row.actual_total_cost,
     custoUnitarioReal: round(row.actual_total_cost / row.quantity), produzidoEm: row.produced_at,
     observacao: row.notes, consumos: consumptionsByLot.get(row.id) ?? []
@@ -407,63 +591,76 @@ export async function createCompositionItem(input: {
   nome: string
   tipo: string
   unidade: string
-  vendavel?: boolean
   controlaEstoque?: boolean
   custoReferencia?: number | null
+  fonteCusto?: FonteCustoComposicao
   perdaPercentual?: number
   observacao?: string | null
 }): Promise<number> {
   const db = getAsyncDb()
   const now = Date.now()
-  const statement = await db.prepare(
-    `INSERT INTO composition_items
-      (name, kind, unit, sellable, stock_controlled, reference_cost, waste_percent, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
+  const kind = validKind(input.tipo)
   const cost = input.custoReferencia === null || input.custoReferencia === undefined
     ? null : nonNegative(input.custoReferencia, 'Custo de referência')
-  const result = await statement.run([
-    requiredName(input.nome), validKind(input.tipo), validUnit(input.unidade),
-    input.vendavel ? 1 : 0, input.controlaEstoque ? 1 : 0, cost,
-    nonNegative(input.perdaPercentual ?? 0, 'Perda'), input.observacao?.trim() || null, now, now
+  const [result] = await db.batch([
+    {
+      sql: `INSERT INTO composition_items
+        (name, kind, unit, is_product, stock_controlled, reference_cost, cost_source, waste_percent, notes, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      parameters: [
+        requiredName(input.nome), kind === 'PRODUTO' ? 'COMPONENTE' : kind, validUnit(input.unidade),
+        kind === 'PRODUTO' ? 1 : 0, input.controlaEstoque ? 1 : 0, cost,
+        input.fonteCusto === undefined ? null : validateCostSource(input.fonteCusto),
+        nonNegative(input.perdaPercentual ?? 0, 'Perda'), input.observacao?.trim() || null, now, now
+      ]
+    },
+    { sql: "INSERT INTO composition_variants (item_id, name) VALUES (last_insert_rowid(), 'Padrão')" }
   ])
-  const id = Number(result.lastInsertRowid)
-  const variant = await db.prepare("INSERT INTO composition_variants (item_id, name) VALUES (?, 'Padrão')")
-  await variant.run([id])
-  return id
+  return Number(result.lastInsertRowid)
 }
 
 export async function updateCompositionItem(id: number, input: {
   nome?: string
   tipo?: string
   unidade?: string
-  vendavel?: boolean
   controlaEstoque?: boolean
   custoReferencia?: number | null
+  fonteCusto?: FonteCustoComposicao
   perdaPercentual?: number
   observacao?: string | null
 }): Promise<void> {
   const db = getAsyncDb()
   const updates: { sql: string; value: unknown }[] = []
   if (input.nome !== undefined) updates.push({ sql: 'name', value: requiredName(input.nome) })
-  if (input.tipo !== undefined) updates.push({ sql: 'kind', value: validKind(input.tipo) })
+  const kind = input.tipo === undefined ? undefined : validKind(input.tipo)
+  if (kind !== undefined) {
+    updates.push({ sql: 'kind', value: kind === 'PRODUTO' ? 'COMPONENTE' : kind })
+    updates.push({ sql: 'is_product', value: kind === 'PRODUTO' ? 1 : 0 })
+  }
   if (input.unidade !== undefined) updates.push({ sql: 'unit', value: validUnit(input.unidade) })
-  if (input.vendavel !== undefined) updates.push({ sql: 'sellable', value: input.vendavel ? 1 : 0 })
   if (input.controlaEstoque !== undefined) updates.push({ sql: 'stock_controlled', value: input.controlaEstoque ? 1 : 0 })
   if (input.custoReferencia !== undefined) updates.push({
     sql: 'reference_cost',
     value: input.custoReferencia === null ? null : nonNegative(input.custoReferencia, 'Custo de referência')
   })
+  if (input.fonteCusto !== undefined) updates.push({ sql: 'cost_source', value: validateCostSource(input.fonteCusto) })
   if (input.perdaPercentual !== undefined) updates.push({
     sql: 'waste_percent', value: nonNegative(input.perdaPercentual, 'Perda')
   })
   if (input.observacao !== undefined) updates.push({ sql: 'notes', value: input.observacao?.trim() || null })
   if (updates.length === 0) return
+  const removingProductType = kind !== undefined && kind !== 'PRODUTO'
+  const guard = removingProductType ? `AND NOT EXISTS (
+    SELECT 1 FROM composition_kit_sizes WHERE kit_item_id = composition_items.id AND commercial = 1
+  )` : ''
   const statement = await db.prepare(
     `UPDATE composition_items SET ${updates.map((update) => `${update.sql} = ?`).join(', ')},
-      updated_at = ? WHERE id = ?`
+      updated_at = ? WHERE id = ? ${guard}`
   )
-  await statement.run([...updates.map((update) => update.value), Date.now(), id])
+  const result = await statement.run([...updates.map((update) => update.value), Date.now(), id])
+  if (removingProductType && result.changes === 0) {
+    throw new Error('Remova as variações de venda antes de mudar o tipo do produto.')
+  }
 }
 
 export async function deleteCompositionItem(id: number): Promise<void> {
@@ -488,7 +685,12 @@ export async function deleteCompositionItem(id: number): Promise<void> {
     { sql: 'DELETE FROM composition_parts WHERE child_item_id = ?', parameters: [id] },
     { sql: 'DELETE FROM composition_kit_sizes WHERE kit_item_id = ?', parameters: [id] },
     { sql: 'DELETE FROM composition_items WHERE id = ?', parameters: [id] }
-  ])
+  ]).catch((error: unknown) => {
+    if (error instanceof Error && /FOREIGN KEY constraint failed/i.test(error.message)) {
+      throw new Error('Retire este item das variações que o usam antes de removê-lo.', { cause: error })
+    }
+    throw error
+  })
 }
 
 async function assertNoCycle(parentId: number, childId: number): Promise<void> {
@@ -561,33 +763,109 @@ export async function deleteCompositionVariant(id: number): Promise<void> {
   }
 }
 
-export async function createCompositionKitSize(input: {
-  itemId: number
-  totalCaixas: number
-  multiplicador: number
-}): Promise<void> {
-  const statement = await getAsyncDb().prepare(
-    'INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier) VALUES (?, ?, ?)'
-  )
-  await statement.run([
-    input.itemId,
-    positive(input.totalCaixas, 'Total de caixas'),
-    positive(input.multiplicador, 'Multiplicador')
-  ])
+function kitSizeValues(input: TamanhoKitInput) {
+  if (!Number.isSafeInteger(input.totalUnidades) || input.totalUnidades <= 0) {
+    throw new Error('Informe um número inteiro positivo de peças.')
+  }
+  const partId = input.parteEmbalagemId ?? null
+  const quantity = input.quantidadeParteEmbalagem ?? null
+  if ((partId === null) !== (quantity === null) || (partId !== null && input.embalagemId === null)) {
+    throw new Error('Informe o material da embalagem e a quantidade por kit.')
+  }
+  return {
+    units: input.totalUnidades, multiplier: positive(input.multiplicador, 'Multiplicador'),
+    packagingId: input.embalagemId, partId, quantity: quantity === null ? null : positive(quantity, 'Quantidade na embalagem')
+  }
 }
 
-export async function updateCompositionKitSize(id: number, input: {
-  totalCaixas: number
-  multiplicador: number
-}): Promise<void> {
-  const statement = await getAsyncDb().prepare(
-    'UPDATE composition_kit_sizes SET total_units = ?, multiplier = ? WHERE id = ?'
-  )
-  await statement.run([
-    positive(input.totalCaixas, 'Total de caixas'),
-    positive(input.multiplicador, 'Multiplicador'),
-    id
+const validPackaging = `(? IS NULL OR EXISTS (
+  SELECT 1 FROM composition_items WHERE id = ? AND kind = 'COMPONENTE' AND is_product = 0 AND archived = 0
+)) AND (? IS NULL OR EXISTS (
+  SELECT 1 FROM composition_parts WHERE id = ? AND parent_item_id = ?
+))`
+
+function explicitVariation(input: TamanhoKitInput): { name: string; recipe: string } | null {
+  if (input.partes === undefined) return null
+  if (!Array.isArray(input.partes) || !input.partes.length) throw new Error('Adicione ao menos um item à variação.')
+  const ids = new Set<number>()
+  for (const part of input.partes) {
+    if (!Number.isSafeInteger(part.itemId) || part.itemId <= 0 || ids.has(part.itemId)) {
+      throw new Error('Escolha itens válidos, um por linha.')
+    }
+    ids.add(part.itemId)
+    if (part.quantidade !== null) positive(part.quantidade, 'Quantidade do item')
+  }
+  return { name: requiredName(input.nome ?? ''), recipe: JSON.stringify(input.partes) }
+}
+
+const writeVariationParts = `INSERT INTO composition_size_parts (size_id, child_item_id, quantity, position)
+  SELECT ?, i.id, json_extract(line.value, '$.quantidade'), line.key FROM json_each(?) line
+  LEFT JOIN composition_items i ON i.id = json_extract(line.value, '$.itemId')
+    AND i.archived = 0 AND i.is_product = 0`
+
+export async function createCompositionKitSize(input: TamanhoKitInput & { itemId: number }): Promise<void> {
+  const { units, multiplier, packagingId, partId, quantity } = kitSizeValues(input)
+  const explicit = explicitVariation(input)
+  if (explicit) {
+    const [result] = await getAsyncDb().batch([
+      {
+        sql: `INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier, variant_name)
+          SELECT id, ?, 1, ? FROM composition_items WHERE id = ? AND archived = 0 AND is_product = 1`,
+        parameters: [units, explicit.name, input.itemId]
+      },
+      {
+        sql: writeVariationParts.replace('SELECT ?', 'SELECT (SELECT id FROM composition_kit_sizes WHERE id = last_insert_rowid() AND kit_item_id = ?)'),
+        parameters: [input.itemId, explicit.recipe]
+      }
+    ])
+    if (result.changes === 0) throw new Error('Selecione um produto válido.')
+    return
+  }
+
+  const statement = await getAsyncDb().prepare(`
+    INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier, packaging_item_id,
+      packaging_override_part_id, packaging_override_quantity)
+    SELECT id, ?, ?, ?, ?, ? FROM composition_items WHERE id = ? AND is_product = 1 AND archived = 0 AND ${validPackaging}
+    ON CONFLICT(kit_item_id, total_units) DO UPDATE SET
+      multiplier = excluded.multiplier, packaging_item_id = excluded.packaging_item_id, commercial = 1,
+      packaging_override_part_id = excluded.packaging_override_part_id,
+      packaging_override_quantity = excluded.packaging_override_quantity
+    WHERE composition_kit_sizes.commercial = 0`)
+  const result = await statement.run([
+    units, multiplier, packagingId, partId, quantity, input.itemId, packagingId, packagingId, partId, partId, packagingId
   ])
+  if (result.changes === 0) throw new Error('Verifique o kit, a embalagem e se o tamanho já existe.')
+}
+
+export async function updateCompositionKitSize(id: number, input: TamanhoKitInput): Promise<void> {
+  const { units, multiplier, packagingId, partId, quantity } = kitSizeValues(input)
+  const explicit = explicitVariation(input)
+  if (explicit) {
+    const [result] = await getAsyncDb().batch([
+      {
+        sql: `UPDATE composition_kit_sizes SET variant_name = ?, total_units = ?, multiplier = 1,
+          packaging_item_id = NULL, packaging_override_part_id = NULL, packaging_override_quantity = NULL
+          WHERE id = ? AND commercial = 1`,
+        parameters: [explicit.name, units, id]
+      },
+      { sql: 'DELETE FROM composition_size_parts WHERE size_id = ? AND EXISTS (SELECT 1 FROM composition_kit_sizes WHERE id = ? AND commercial = 1)', parameters: [id, id] },
+      {
+        sql: writeVariationParts.replace('SELECT ?', 'SELECT (SELECT id FROM composition_kit_sizes WHERE id = ? AND commercial = 1)'),
+        parameters: [id, explicit.recipe]
+      }
+    ])
+    if (result.changes === 0) throw new Error('A variação não está disponível.')
+    return
+  }
+
+  const statement = await getAsyncDb().prepare(`
+    UPDATE composition_kit_sizes SET total_units = ?, multiplier = ?, packaging_item_id = ?,
+      packaging_override_part_id = ?, packaging_override_quantity = ?
+    WHERE id = ? AND commercial = 1 AND ${validPackaging}`)
+  const result = await statement.run([
+    units, multiplier, packagingId, partId, quantity, id, packagingId, packagingId, partId, partId, packagingId
+  ])
+  if (result.changes === 0) throw new Error('Verifique o tamanho e a composição da embalagem.')
 }
 
 export async function deleteCompositionKitSize(id: number): Promise<void> {
@@ -688,20 +966,29 @@ export async function adjustCompositionStock(input: {
   ])
 }
 
-export async function previewCompositionProduction(itemId: number, quantity: number): Promise<ConsumoProducao[]> {
+function findKitSize(sizes: KitSizeRow[], itemId: number, sizeId: number | null | undefined): KitSizeRow | null {
+  if (sizeId === null || sizeId === undefined) return null
+  const size = sizes.find((candidate) => candidate.id === sizeId && candidate.kit_item_id === itemId)
+  if (!size) throw new Error('O tamanho selecionado não pertence a este kit ou está inativo.')
+  return size
+}
+
+export async function previewCompositionProduction(
+  itemId: number,
+  quantity: number,
+  kitSizeId?: number | null
+): Promise<ConsumoProducao[]> {
   positive(quantity, 'Quantidade produzida')
   const core = await loadCore()
   const itemById = new Map(core.itemRows.map((item) => [item.id, item]))
-  const partsByParent = new Map<number, PartRow[]>()
-  for (const part of core.partRows) {
-    const list = partsByParent.get(part.parent_item_id) ?? []
-    list.push(part)
-    partsByParent.set(part.parent_item_id, list)
-  }
+  if (!itemById.has(itemId)) throw new Error('Item produzido não encontrado.')
+  const size = findKitSize(core.kitSizes, itemId, kitSizeId)
+  const partsByParent = groupParts(core.partRows)
   const required = new Map<number, number>()
-  const explode = (id: number, multiplier: number, path: number[]): void => {
+  const explode = (id: number, multiplier: number, path: number[], packagingSize?: KitSizeRow): void => {
     if (path.includes(id)) throw new Error('A composição contém um ciclo.')
-    const parts = partsByParent.get(id) ?? []
+    const recipe = partsByParent.get(id) ?? []
+    const parts = packagingSize ? packagingParts(recipe, packagingSize) : recipe
     if (parts.length === 0) {
       required.set(id, (required.get(id) ?? 0) + multiplier)
       return
@@ -715,12 +1002,21 @@ export async function previewCompositionProduction(itemId: number, quantity: num
       explode(part.child_item_id, multiplier * part.quantity, [...path, id])
     }
   }
-  explode(itemId, quantity, [])
+  if (size && size.variant_name !== null) {
+    const recipe = [...(partsByParent.get(itemId) ?? []), ...variationParts(size)]
+    for (const part of recipe) {
+      if (part.quantity === null) throw new Error('Informe as quantidades da variação antes de produzir.')
+      explode(part.child_item_id, quantity * part.quantity, [itemId])
+    }
+  } else {
+    explode(itemId, quantity * (size?.multiplier ?? 1), [])
+    if (size?.packaging_item_id != null) explode(size.packaging_item_id, quantity, [], size)
+  }
   return [...required].map(([id, amount]) => {
     const item = itemById.get(id)!
     const variants = core.variantRows.filter((variant) => variant.item_id === id)
     const preferred = [...variants].sort((a, b) => b.stock - a.stock)[0]
-    const unitCost = preferred?.average_cost ?? core.averageByItem.get(id) ?? item.reference_cost
+    const unitCost = materialCost(item, preferred?.average_cost ?? core.averageByItem.get(id))
     return {
       itemId: id,
       itemNome: item.name,
@@ -745,33 +1041,33 @@ export async function createCompositionProductionLot(input: {
 }): Promise<void> {
   const quantity = positive(input.quantidade, 'Quantidade produzida')
   if (input.consumos.length === 0) throw new Error('Informe ao menos um material consumido.')
-  const summary = await compositionSummary()
-  const target = summary.itens.find((item) => item.id === input.itemId)
-  if (!target) throw new Error('Item produzido não encontrado.')
-  const targetVariantId = input.variantId ?? target.variantes[0]?.id ?? null
-  await validateVariant(input.itemId, targetVariantId)
-  const kitSize = input.kitSizeId === null || input.kitSizeId === undefined
-    ? null
-    : summary.tamanhosKit.find((size) => size.id === input.kitSizeId && size.kitItemId === input.itemId)
-  if (input.kitSizeId && !kitSize) throw new Error('O tamanho selecionado não pertence a este kit.')
-  if (target.tipo === 'KIT' && !kitSize) throw new Error('Selecione o tamanho do kit produzido.')
   const core = await loadCore()
   const itemById = new Map(core.itemRows.map((item) => [item.id, item]))
   const variantById = new Map(core.variantRows.map((variant) => [variant.id, variant]))
+  const target = itemById.get(input.itemId)
+  if (!target) throw new Error('Item produzido não encontrado.')
+  const targetVariantId = input.variantId ?? core.variantRows.find((variant) => variant.item_id === input.itemId)?.id ?? null
+  if (targetVariantId !== null && variantById.get(targetVariantId)?.item_id !== input.itemId) {
+    throw new Error('A versão selecionada não pertence ao item informado.')
+  }
+  const kitSize = findKitSize(core.kitSizes, input.itemId, input.kitSizeId)
+  if (core.kitSizes.some((size) => size.kit_item_id === target.id) && !kitSize) throw new Error('Selecione o tamanho do kit produzido.')
   const normalized = input.consumos.map((consumption) => {
     const item = itemById.get(consumption.itemId)
     if (!item) throw new Error('Material consumido não encontrado.')
     const amount = positive(consumption.quantidade, `Quantidade de ${item.name}`)
     const variant = consumption.variantId === null ? undefined : variantById.get(consumption.variantId)
-    if (variant && variant.item_id !== item.id) throw new Error('A variante não pertence ao material informado.')
-    const unitCost = variant?.average_cost ?? core.averageByItem.get(item.id) ?? item.reference_cost
+    if (consumption.variantId !== null && variant?.item_id !== item.id) throw new Error('A variante não pertence ao material informado.')
+    const unitCost = materialCost(item, variant?.average_cost ?? core.averageByItem.get(item.id))
     if (unitCost === null || unitCost === undefined) {
       throw new Error(`Cadastre uma compra ou custo de referência para ${item.name} antes de produzir.`)
     }
     return { ...consumption, quantidade: amount, unitCost, totalCost: round(unitCost * amount) }
   })
   const actualTotal = round(normalized.reduce((sum, item) => sum + item.totalCost, 0))
-  const estimatedUnit = (target.custoEstimado ?? 0) * (kitSize?.multiplicador ?? 1)
+  const partsByParent = groupParts(core.partRows)
+  const costs = calculateCosts(itemById, partsByParent, core.averageByItem)
+  const estimatedUnit = (kitSize ? kitSizeCost(kitSize, costs, itemById, partsByParent).custoEstimado : costs.get(target.id)?.value) ?? 0
   const key = randomUUID()
   const producedAt = input.produzidoEm ?? Date.now()
   const statements: { sql: string; parameters: unknown[] }[] = [{
@@ -798,7 +1094,7 @@ export async function createCompositionProductionLot(input: {
         consumption.unitCost, key, producedAt]
     })
   }
-  if (target.controlaEstoque) {
+  if (target.stock_controlled === 1) {
     statements.push({
       sql: `INSERT INTO composition_stock_moves
         (item_id, variant_id, quantity, unit_cost, reason, lot_id, happened_at)

@@ -485,7 +485,403 @@ const migrations: string[] = [
   ALTER TABLE order_income ADD COLUMN frete_pago_comprador REAL;
   ALTER TABLE order_income ADD COLUMN custo_frete REAL;
   ALTER TABLE order_income ADD COLUMN subsidio_frete_shopee REAL;
+  `,
+
+  // 21 — receitas e embalagens comerciais dos kits de caixas e de laços.
   `
+  ALTER TABLE composition_kit_sizes ADD COLUMN packaging_item_id INTEGER
+    REFERENCES composition_items(id) ON DELETE RESTRICT;
+  ALTER TABLE composition_kit_sizes ADD COLUMN commercial INTEGER NOT NULL DEFAULT 1
+    CHECK(commercial IN (0, 1));
+
+  UPDATE composition_items SET
+    reference_cost = CASE WHEN reference_cost = 0.05 THEN NULL ELSE reference_cost END,
+    name = CASE slug WHEN 'cola' THEN 'Cola de silicone' ELSE 'Impressão' END
+  WHERE (slug = 'cola' AND name = 'Cola') OR (slug = 'tinta' AND name = 'Tinta');
+
+  WITH catalog(slug, name, kind, unit, sellable, stock_controlled, notes) AS (VALUES
+    ('papel', 'Papel', 'MATERIA_PRIMA', 'folha', 0, 1, NULL),
+    ('cola', 'Cola de silicone', 'MATERIA_PRIMA', 'aplicação', 0, 1, NULL),
+    ('tinta', 'Impressão', 'MATERIA_PRIMA', 'aplicação', 0, 0, NULL),
+    ('cola-quente', 'Cola quente', 'MATERIA_PRIMA', 'aplicação', 0, 1, NULL),
+    ('fita-cetim-9', 'Fita cetim nº9', 'MATERIA_PRIMA', 'cm', 0, 1, 'Rolo padrão de 50 m (5.000 cm).'),
+    ('fita-cetim-1', 'Fita cetim nº1', 'MATERIA_PRIMA', 'cm', 0, 1, 'Rolo padrão de 100 m (10.000 cm).'),
+    ('meia-perola', 'Meia pérola', 'MATERIA_PRIMA', 'un', 0, 1, NULL),
+    ('saco', 'Saco envelope', 'MATERIA_PRIMA', 'un', 0, 1, NULL),
+    ('saquinho-individual', 'Saquinho transparente', 'MATERIA_PRIMA', 'un', 0, 1, NULL),
+    ('etiqueta', 'Etiqueta de envio', 'MATERIA_PRIMA', 'un', 0, 1, NULL),
+    ('adesivo-kit-lacos', 'Adesivo do kit de laços', 'MATERIA_PRIMA', 'un', 0, 1, NULL),
+    ('laco-avulso', 'Laço avulso', 'COMPONENTE', 'un', 1, 0, NULL),
+    ('laco', 'Laço com pérola', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('caixa-piramide', 'Caixa pirâmide', 'CAIXA', 'un', 0, 0, NULL),
+    ('caixa-milk', 'Caixa Milk', 'CAIXA', 'un', 0, 0, NULL),
+    ('caixa-coracao', 'Caixa coração', 'CAIXA', 'un', 0, 0, NULL),
+    ('maleta-quadrada', 'Maleta quadrada', 'CAIXA', 'un', 0, 0, NULL),
+    ('maleta-redonda', 'Maleta redonda', 'CAIXA', 'un', 0, 0, NULL),
+    ('embalagem-caixas-1', 'Embalagem de caixas · 1 saquinho', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('embalagem-caixas-2', 'Embalagem de caixas · 2 saquinhos', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('embalagem-caixas-3', 'Embalagem de caixas · 3 saquinhos', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('embalagem-lacos-1', 'Embalagem de laços · 1 saquinho', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('embalagem-lacos-2', 'Embalagem de laços · 2 saquinhos', 'COMPONENTE', 'un', 0, 0, NULL),
+    ('kit-caixas', 'Kit de caixas', 'KIT', 'un', 1, 1, NULL),
+    ('kit-lacos', 'Kit de laços', 'KIT', 'un', 1, 1, NULL)
+  )
+  INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, notes, created_at, updated_at)
+    SELECT slug, name, kind, unit, sellable, stock_controlled, notes, unixepoch() * 1000, unixepoch() * 1000
+    FROM catalog WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug = 'kit-caixas')
+      OR NOT EXISTS (SELECT 1 FROM composition_items)
+    ON CONFLICT(slug) DO NOTHING;
+
+  UPDATE composition_items SET name = CASE slug
+    WHEN 'laco' THEN 'Laço com pérola'
+    WHEN 'saco' THEN 'Saco envelope'
+    WHEN 'saquinho-individual' THEN 'Saquinho transparente'
+    WHEN 'etiqueta' THEN 'Etiqueta de envio' END
+  WHERE (slug, name) IN (('laco', 'Laço'), ('saco', 'Saco'),
+    ('saquinho-individual', 'Saquinho individual'), ('etiqueta', 'Etiqueta'));
+
+  UPDATE composition_items SET notes = CASE slug
+    WHEN 'fita-cetim-9' THEN 'Rolo padrão de 50 m (5.000 cm).'
+    WHEN 'fita-cetim-1' THEN 'Rolo padrão de 100 m (10.000 cm).' END
+  WHERE slug IN ('fita-cetim-9', 'fita-cetim-1') AND notes IS NULL;
+
+  INSERT INTO composition_variants (item_id, name)
+    SELECT i.id, 'Padrão' FROM composition_items i
+    WHERE i.slug IS NOT NULL AND NOT EXISTS (SELECT 1 FROM composition_variants WHERE item_id = i.id)
+    ON CONFLICT(item_id, name) DO NOTHING;
+
+  DELETE FROM composition_parts
+    WHERE parent_item_id = (SELECT id FROM composition_items WHERE slug = 'laco')
+      AND child_item_id IN (SELECT id FROM composition_items WHERE slug IN ('fita-cetim-9', 'fita-cetim-1'))
+      AND EXISTS (SELECT 1 FROM composition_items WHERE slug = 'laco-avulso');
+
+  WITH boxes(slug, position) AS (VALUES
+    ('caixa-piramide', 1), ('caixa-milk', 2), ('caixa-coracao', 3),
+    ('maleta-quadrada', 4), ('maleta-redonda', 5)
+  ), box_packaging(slug, bags) AS (VALUES
+    ('embalagem-caixas-1', 1), ('embalagem-caixas-2', 2), ('embalagem-caixas-3', 3)
+  ), bow_packaging(slug, bags) AS (VALUES
+    ('embalagem-lacos-1', 1), ('embalagem-lacos-2', 2)
+  ), parts(parent, child, quantity, position) AS (
+    VALUES ('laco-avulso', 'fita-cetim-9', 32, 1), ('laco-avulso', 'fita-cetim-1', 32, 2),
+      ('laco', 'laco-avulso', 1, 1), ('laco', 'meia-perola', 1, 2), ('kit-lacos', 'laco-avulso', 1, 1)
+    UNION ALL SELECT slug, 'papel', 1, 1 FROM boxes
+    UNION ALL SELECT slug, 'cola', 1, 2 FROM boxes
+    UNION ALL SELECT slug, 'tinta', 1, 3 FROM boxes
+    UNION ALL SELECT slug, 'laco', 1, 4 FROM boxes WHERE position <= 2
+    UNION ALL SELECT slug, 'cola-quente', 1, 5 FROM boxes WHERE position <= 2
+    UNION ALL SELECT 'kit-caixas', slug, 1, position FROM boxes
+    UNION ALL SELECT slug, 'saco', 1, 1 FROM box_packaging
+    UNION ALL SELECT slug, 'etiqueta', 1, 2 FROM box_packaging
+    UNION ALL SELECT slug, 'saquinho-individual', bags, 3 FROM box_packaging
+    UNION ALL SELECT slug, 'adesivo-kit-lacos', 1, 1 FROM bow_packaging
+    UNION ALL SELECT slug, 'saquinho-individual', bags, 2 FROM bow_packaging
+  )
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT p.id, c.id, parts.quantity, parts.position FROM parts
+    JOIN composition_items p ON p.slug = parts.parent JOIN composition_items c ON c.slug = parts.child
+    WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug = 'kit-caixas')
+    ON CONFLICT(parent_item_id, child_item_id) DO NOTHING;
+
+  UPDATE composition_kit_sizes SET commercial = 0 WHERE total_units = 5
+    AND kit_item_id = (SELECT id FROM composition_items WHERE slug = 'kit-caixas');
+
+  WITH sizes(kit, units, multiplier, packaging) AS (VALUES
+    ('kit-caixas', 10, 2, 'embalagem-caixas-1'), ('kit-caixas', 15, 3, 'embalagem-caixas-1'),
+    ('kit-caixas', 20, 4, 'embalagem-caixas-2'), ('kit-caixas', 25, 5, 'embalagem-caixas-2'),
+    ('kit-caixas', 30, 6, 'embalagem-caixas-2'), ('kit-caixas', 35, 7, 'embalagem-caixas-3'),
+    ('kit-caixas', 40, 8, 'embalagem-caixas-3'), ('kit-caixas', 45, 9, 'embalagem-caixas-3'),
+    ('kit-caixas', 50, 10, 'embalagem-caixas-3'),
+    ('kit-lacos', 10, 10, 'embalagem-lacos-1'), ('kit-lacos', 20, 20, 'embalagem-lacos-1'),
+    ('kit-lacos', 30, 30, 'embalagem-lacos-1'), ('kit-lacos', 40, 40, 'embalagem-lacos-2')
+  )
+  INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier, packaging_item_id)
+    SELECT k.id, sizes.units, sizes.multiplier, p.id FROM sizes
+    JOIN composition_items k ON k.slug = sizes.kit JOIN composition_items p ON p.slug = sizes.packaging
+    WHERE true ON CONFLICT(kit_item_id, total_units) DO UPDATE
+      SET packaging_item_id = excluded.packaging_item_id;
+
+  `,
+
+  // 22 — fonte do custo por insumo e embalagem compartilhada entre tamanhos.
+  `
+  ALTER TABLE composition_items ADD COLUMN cost_source TEXT CHECK(cost_source IN ('BASE', 'MEDIA'));
+  ALTER TABLE composition_items ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE composition_kit_sizes ADD COLUMN packaging_override_part_id INTEGER
+    REFERENCES composition_parts(id) ON DELETE RESTRICT;
+  ALTER TABLE composition_kit_sizes ADD COLUMN packaging_override_quantity REAL
+    CHECK(packaging_override_quantity IS NULL OR packaging_override_quantity > 0);
+
+  WITH originals(duplicate, base) AS (VALUES
+    ('embalagem-caixas-2', 'embalagem-caixas-1'), ('embalagem-caixas-3', 'embalagem-caixas-1'),
+    ('embalagem-lacos-2', 'embalagem-lacos-1')
+  ), matches AS (
+    SELECT old.id AS old_id, base.id AS base_id, bag_base.id AS part_id, bag_old.quantity AS bag_quantity
+    FROM originals
+    JOIN composition_items old ON old.slug = originals.duplicate
+    JOIN composition_items base ON base.slug = originals.base
+    JOIN composition_items bag ON bag.slug = 'saquinho-individual'
+    JOIN composition_parts bag_old ON bag_old.parent_item_id = old.id AND bag_old.child_item_id = bag.id
+    JOIN composition_parts bag_base ON bag_base.parent_item_id = base.id AND bag_base.child_item_id = bag.id
+    WHERE bag_old.quantity IS NOT NULL AND old.waste_percent = base.waste_percent
+      AND NOT EXISTS (
+        SELECT child_item_id, quantity FROM composition_parts WHERE parent_item_id = old.id AND child_item_id != bag.id
+        EXCEPT
+        SELECT child_item_id, quantity FROM composition_parts WHERE parent_item_id = base.id AND child_item_id != bag.id
+      )
+      AND NOT EXISTS (
+        SELECT child_item_id, quantity FROM composition_parts WHERE parent_item_id = base.id AND child_item_id != bag.id
+        EXCEPT
+        SELECT child_item_id, quantity FROM composition_parts WHERE parent_item_id = old.id AND child_item_id != bag.id
+      )
+  )
+  UPDATE composition_kit_sizes SET (packaging_item_id, packaging_override_part_id, packaging_override_quantity) =
+    (SELECT base_id, part_id, bag_quantity FROM matches WHERE old_id = packaging_item_id)
+  WHERE packaging_item_id IN (SELECT old_id FROM matches);
+
+  UPDATE composition_items SET name = CASE slug WHEN 'embalagem-caixas-1' THEN 'Embalagem de caixas'
+    ELSE 'Embalagem de laços' END
+  WHERE (slug, name) IN (
+    ('embalagem-caixas-1', 'Embalagem de caixas · 1 saquinho'),
+    ('embalagem-lacos-1', 'Embalagem de laços · 1 saquinho')
+  );
+
+  UPDATE composition_items SET archived = 1
+  WHERE (slug, name) IN (
+    ('embalagem-caixas-2', 'Embalagem de caixas · 2 saquinhos'),
+    ('embalagem-caixas-3', 'Embalagem de caixas · 3 saquinhos'),
+    ('embalagem-lacos-2', 'Embalagem de laços · 2 saquinhos'),
+    ('embalagem-envio', 'Embalagem para envio')
+  )
+    AND NOT EXISTS (SELECT 1 FROM composition_kit_sizes s WHERE s.packaging_item_id = composition_items.id)
+    AND NOT EXISTS (SELECT 1 FROM composition_parts p WHERE p.child_item_id = composition_items.id)
+    AND NOT EXISTS (SELECT 1 FROM composition_purchases p WHERE p.item_id = composition_items.id)
+    AND NOT EXISTS (SELECT 1 FROM composition_stock_moves m WHERE m.item_id = composition_items.id)
+    AND NOT EXISTS (SELECT 1 FROM composition_production_lots l WHERE l.item_id = composition_items.id)
+    AND NOT EXISTS (SELECT 1 FROM composition_lot_consumptions c WHERE c.item_id = composition_items.id);
+
+  UPDATE composition_kit_sizes SET multiplier = multiplier / 10.0
+    WHERE kit_item_id = (SELECT id FROM composition_items WHERE slug = 'kit-lacos')
+      AND EXISTS (SELECT 1 FROM composition_parts p
+        JOIN composition_items i ON i.id = p.child_item_id
+        WHERE p.parent_item_id = composition_kit_sizes.kit_item_id AND i.slug = 'laco-avulso' AND p.quantity = 1);
+
+  WITH normalized(id) AS MATERIALIZED (
+    SELECT p.parent_item_id FROM composition_parts p
+      JOIN composition_items k ON k.id = p.parent_item_id AND k.slug = 'kit-lacos'
+      JOIN composition_items i ON i.id = p.child_item_id AND i.slug = 'laco-avulso'
+      WHERE p.quantity = 1
+  )
+  UPDATE composition_parts SET quantity = quantity * 10
+    WHERE parent_item_id IN (SELECT id FROM normalized);
+
+  `,
+
+  // 23 — caixas e laços usam a mesma etiqueta de envio.
+  `
+  UPDATE composition_parts AS part SET child_item_id = (SELECT id FROM composition_items WHERE slug = 'etiqueta')
+    WHERE child_item_id = (SELECT id FROM composition_items WHERE slug = 'adesivo-kit-lacos')
+      AND EXISTS (SELECT 1 FROM composition_items WHERE slug = 'etiqueta')
+      AND NOT EXISTS (
+        SELECT 1 FROM composition_parts existing JOIN composition_items item ON item.id = existing.child_item_id
+        WHERE existing.parent_item_id = part.parent_item_id AND item.slug = 'etiqueta'
+      );
+
+  UPDATE composition_kit_sizes SET packaging_override_part_id = NULL, packaging_override_quantity = NULL
+    WHERE packaging_override_part_id IN (
+      SELECT part.id FROM composition_parts part JOIN composition_items item ON item.id = part.child_item_id
+      WHERE item.slug = 'adesivo-kit-lacos'
+        AND EXISTS (
+          SELECT 1 FROM composition_parts existing JOIN composition_items label ON label.id = existing.child_item_id
+          WHERE existing.parent_item_id = part.parent_item_id AND label.slug = 'etiqueta'
+        )
+    );
+
+  DELETE FROM composition_parts AS part
+    WHERE child_item_id = (SELECT id FROM composition_items WHERE slug = 'adesivo-kit-lacos')
+      AND EXISTS (
+        SELECT 1 FROM composition_parts existing JOIN composition_items item ON item.id = existing.child_item_id
+        WHERE existing.parent_item_id = part.parent_item_id AND item.slug = 'etiqueta'
+      );
+
+  UPDATE composition_items SET archived = 1 WHERE slug = 'adesivo-kit-lacos'
+    AND NOT EXISTS (SELECT 1 FROM composition_parts part WHERE part.child_item_id = composition_items.id);
+
+  `,
+
+  // 24 — envelope e etiqueta são consumidos por pedido.
+  `
+  INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
+    SELECT 'embalagem-envio-pedido', 'Embalagem de envio', 'COMPONENTE', 'un', 0, 0,
+      unixepoch() * 1000, unixepoch() * 1000
+    WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug IN ('saco', 'etiqueta'))
+    ON CONFLICT(slug) DO NOTHING;
+
+  INSERT INTO composition_variants (item_id, name)
+    SELECT id, 'Padrão' FROM composition_items WHERE slug = 'embalagem-envio-pedido'
+    ON CONFLICT(item_id, name) DO NOTHING;
+
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT shipping.id, material.id, 1, CASE material.slug WHEN 'saco' THEN 1 ELSE 2 END
+    FROM composition_items shipping JOIN composition_items material ON material.slug IN ('saco', 'etiqueta')
+    WHERE shipping.slug = 'embalagem-envio-pedido'
+    ON CONFLICT(parent_item_id, child_item_id) DO NOTHING;
+
+  UPDATE composition_kit_sizes SET packaging_override_part_id = NULL, packaging_override_quantity = NULL
+    WHERE packaging_override_part_id IN (
+      SELECT part.id FROM composition_parts part
+      JOIN composition_items packaging ON packaging.id = part.parent_item_id
+      JOIN composition_items material ON material.id = part.child_item_id
+      WHERE packaging.slug IN ('embalagem-caixas-1', 'embalagem-caixas-2', 'embalagem-caixas-3',
+        'embalagem-lacos-1', 'embalagem-lacos-2') AND material.slug IN ('saco', 'etiqueta')
+    );
+  DELETE FROM composition_parts
+    WHERE parent_item_id IN (SELECT id FROM composition_items WHERE slug IN (
+      'embalagem-caixas-1', 'embalagem-caixas-2', 'embalagem-caixas-3', 'embalagem-lacos-1', 'embalagem-lacos-2'
+    )) AND child_item_id IN (SELECT id FROM composition_items WHERE slug IN ('saco', 'etiqueta'));
+
+  `,
+
+  // 25 — laço simples, laço com pérola e laço com fitilho têm receitas próprias.
+  `
+  INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
+    SELECT 'laco-com-fitilho', 'Laço com fitilho', 'COMPONENTE', 'un', 0, 0,
+      unixepoch() * 1000, unixepoch() * 1000
+    WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug = 'laco-avulso')
+    ON CONFLICT(slug) DO NOTHING;
+
+  INSERT INTO composition_variants (item_id, name)
+    SELECT id, 'Padrão' FROM composition_items WHERE slug = 'laco-com-fitilho'
+    ON CONFLICT(item_id, name) DO NOTHING;
+
+  WITH parts(slug, quantity, position) AS (VALUES ('laco-avulso', 1, 1), ('fita-cetim-1', 32, 2))
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT parent.id, child.id, parts.quantity, parts.position FROM parts
+    JOIN composition_items parent ON parent.slug = 'laco-com-fitilho'
+    JOIN composition_items child ON child.slug = parts.slug
+    WHERE true ON CONFLICT(parent_item_id, child_item_id) DO NOTHING;
+
+  UPDATE composition_parts SET child_item_id = (SELECT id FROM composition_items WHERE slug = 'laco-com-fitilho')
+    WHERE parent_item_id = (SELECT id FROM composition_items WHERE slug = 'kit-lacos')
+      AND child_item_id = (SELECT id FROM composition_items WHERE slug = 'laco-avulso')
+      AND NOT EXISTS (
+        SELECT 1 FROM composition_parts p JOIN composition_items i ON i.id = p.child_item_id
+        WHERE p.parent_item_id = composition_parts.parent_item_id AND i.slug = 'laco-com-fitilho'
+      );
+
+  DELETE FROM composition_parts
+    WHERE parent_item_id = (SELECT id FROM composition_items WHERE slug = 'laco-avulso')
+      AND child_item_id = (SELECT id FROM composition_items WHERE slug = 'fita-cetim-1');
+
+  UPDATE composition_items SET name = 'Laço', sellable = 0
+    WHERE slug = 'laco-avulso' AND name = 'Laço avulso';
+
+
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT bow.id, glue.id, 1, 4 FROM composition_items bow JOIN composition_items glue ON glue.slug = 'cola-quente'
+    WHERE bow.slug = 'laco'
+    ON CONFLICT(parent_item_id, child_item_id) DO NOTHING;
+
+  DELETE FROM composition_parts AS part
+    WHERE part.quantity = 1 AND part.position = 5
+      AND part.parent_item_id IN (SELECT id FROM composition_items WHERE slug IN ('caixa-milk', 'caixa-piramide'))
+      AND part.child_item_id = (SELECT id FROM composition_items WHERE slug = 'cola-quente')
+      AND EXISTS (
+        SELECT 1 FROM composition_parts bow JOIN composition_items i ON i.id = bow.child_item_id
+        WHERE bow.parent_item_id = part.parent_item_id AND i.slug = 'laco'
+      );
+
+  `,
+
+  // 26 — a ficha de produto monta variações usando os componentes existentes.
+  `
+  INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
+    SELECT 'produto-composicao-' || id,
+      CASE slug WHEN 'kit-caixas' THEN 'Caixinhas' WHEN 'kit-lacos' THEN 'Laços' ELSE name END,
+      'COMPONENTE', unit, 0, stock_controlled, unixepoch() * 1000, unixepoch() * 1000
+    FROM composition_items
+    WHERE archived = 0 AND kind <> 'MATERIA_PRIMA' AND (sellable = 1 OR slug IN ('kit-caixas', 'kit-lacos'));
+
+  INSERT INTO composition_variants (item_id, name)
+    SELECT id, 'Padrão' FROM composition_items WHERE slug LIKE 'produto-composicao-%';
+
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT product.id, base.id, 1, 1 FROM composition_items base
+    JOIN composition_items product ON product.slug = 'produto-composicao-' || base.id;
+
+  UPDATE composition_kit_sizes SET kit_item_id = (
+    SELECT id FROM composition_items WHERE slug = 'produto-composicao-' || composition_kit_sizes.kit_item_id
+  )
+  WHERE commercial = 1
+    AND EXISTS (SELECT 1 FROM composition_items WHERE slug = 'produto-composicao-' || composition_kit_sizes.kit_item_id)
+    AND NOT EXISTS (SELECT 1 FROM composition_production_lots WHERE kit_size_id = composition_kit_sizes.id);
+
+  INSERT INTO composition_kit_sizes (kit_item_id, total_units, multiplier, packaging_item_id,
+    packaging_override_part_id, packaging_override_quantity)
+    SELECT product.id, size.total_units, size.multiplier, size.packaging_item_id,
+      size.packaging_override_part_id, size.packaging_override_quantity
+    FROM composition_kit_sizes size
+    JOIN composition_items product ON product.slug = 'produto-composicao-' || size.kit_item_id
+    WHERE size.commercial = 1;
+
+  UPDATE composition_kit_sizes SET commercial = 0
+    WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug = 'produto-composicao-' || kit_item_id);
+
+  UPDATE composition_items SET sellable = CASE WHEN slug LIKE 'produto-composicao-%' THEN 1 ELSE 0 END;
+  ALTER TABLE composition_items RENAME COLUMN sellable TO is_product;
+  `,
+
+  // 27 — os itens comuns e as receitas das variações são editáveis separadamente.
+  `
+  ALTER TABLE composition_kit_sizes ADD COLUMN variant_name TEXT;
+
+  CREATE TABLE composition_size_parts (
+    size_id INTEGER NOT NULL REFERENCES composition_kit_sizes(id) ON DELETE CASCADE,
+    child_item_id INTEGER NOT NULL REFERENCES composition_items(id) ON DELETE RESTRICT,
+    quantity REAL CHECK(quantity IS NULL OR quantity > 0),
+    position INTEGER NOT NULL,
+    PRIMARY KEY (size_id, child_item_id)
+  );
+  CREATE INDEX idx_composition_size_parts_child ON composition_size_parts(child_item_id);
+
+  WITH lines(size_id, child_item_id, quantity, position) AS (
+    SELECT s.id, p.child_item_id, p.quantity * s.multiplier, p.position
+    FROM composition_kit_sizes s JOIN composition_parts p ON p.parent_item_id = s.kit_item_id
+    WHERE s.commercial = 1
+    UNION ALL
+    SELECT s.id, p.child_item_id,
+      CASE WHEN p.id = s.packaging_override_part_id THEN s.packaging_override_quantity ELSE p.quantity END,
+      100000 + p.position
+    FROM composition_kit_sizes s JOIN composition_items e ON e.id = s.packaging_item_id
+    JOIN composition_parts p ON p.parent_item_id = e.id
+    WHERE s.commercial = 1 AND e.waste_percent = 0
+    UNION ALL
+    SELECT s.id, e.id, 1, 100000
+    FROM composition_kit_sizes s JOIN composition_items e ON e.id = s.packaging_item_id
+    WHERE s.commercial = 1 AND (e.waste_percent <> 0
+      OR NOT EXISTS (SELECT 1 FROM composition_parts WHERE parent_item_id = e.id))
+  )
+  INSERT INTO composition_size_parts (size_id, child_item_id, quantity, position)
+    SELECT size_id, child_item_id,
+      CASE WHEN COUNT(quantity) = COUNT(*) THEN SUM(quantity) END, MIN(position)
+    FROM lines GROUP BY size_id, child_item_id;
+
+  DELETE FROM composition_parts WHERE parent_item_id IN (
+    SELECT kit_item_id FROM composition_kit_sizes WHERE commercial = 1
+  );
+
+  INSERT INTO composition_parts (parent_item_id, child_item_id, quantity, position)
+    SELECT product.id, material.id, 1, CASE material.slug WHEN 'etiqueta' THEN 1 ELSE 2 END
+    FROM composition_items base
+    JOIN composition_items product ON product.slug = 'produto-composicao-' || base.id
+    JOIN composition_items material ON material.slug IN ('etiqueta', 'saco')
+    WHERE base.slug IN ('kit-caixas', 'kit-lacos');
+
+  UPDATE composition_kit_sizes SET variant_name = total_units || ' peças',
+    multiplier = 1, packaging_item_id = NULL, packaging_override_part_id = NULL,
+    packaging_override_quantity = NULL WHERE commercial = 1;
+  `
+
 ]
 
 export const MIGRATION_COUNT = migrations.length

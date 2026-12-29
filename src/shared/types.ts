@@ -352,7 +352,7 @@ export interface Produto {
 }
 
 /** Unidades em que um insumo é comprado e consumido. */
-export const UNIDADES = ['un', 'folha', 'm', 'cm', 'ml', 'g', 'aplicação'] as const
+export const UNIDADES = ['un', 'folha', 'm', 'cm', 'ml', 'g', 'aplicação', 'kit'] as const
 export type Unidade = (typeof UNIDADES)[number]
 
 /** Uma cor (ou versão) do insumo: é aqui que moram estoque e preço pago. */
@@ -477,14 +477,16 @@ export interface CustoPedido {
 
 // ---------- composição independente de pedidos ----------
 
-export const TIPOS_ITEM_COMPOSICAO = ['MATERIA_PRIMA', 'COMPONENTE', 'CAIXA', 'KIT'] as const
+export const TIPOS_ITEM_COMPOSICAO = ['MATERIA_PRIMA', 'COMPONENTE', 'CAIXA', 'KIT', 'PRODUTO'] as const
 export type TipoItemComposicao = (typeof TIPOS_ITEM_COMPOSICAO)[number]
+export type FonteCustoComposicao = 'BASE' | 'MEDIA'
 
 export const TIPO_ITEM_COMPOSICAO_LABELS: Record<TipoItemComposicao, string> = {
   MATERIA_PRIMA: 'Matéria-prima',
   COMPONENTE: 'Componente',
   CAIXA: 'Caixa',
-  KIT: 'Kit'
+  KIT: 'Kit-base',
+  PRODUTO: 'Produto'
 }
 
 export interface VarianteComposicao {
@@ -509,14 +511,16 @@ export interface ItemComposicao {
   nome: string
   tipo: TipoItemComposicao
   unidade: Unidade
-  vendavel: boolean
   controlaEstoque: boolean
   custoReferencia: number | null
+  fonteCusto: FonteCustoComposicao
+  custoMedioCompras: number | null
   perdaPercentual: number
   observacao: string | null
   estoque: number
   custoEstimado: number | null
   custoIncompleto: boolean
+  pendencias: string[]
   variantes: VarianteComposicao[]
   partes: ParteComposicao[]
 }
@@ -524,9 +528,77 @@ export interface ItemComposicao {
 export interface TamanhoKitComposicao {
   id: number
   kitItemId: number
-  totalCaixas: number
+  nome: string
+  partes: ParteVariacaoInput[]
+  totalUnidades: number
   multiplicador: number
+  embalagemId: number | null
+  parteEmbalagemId: number | null
+  quantidadeParteEmbalagem: number | null
   custoEstimado: number | null
+  custoIncompleto: boolean
+}
+
+export interface OpcaoPrecificacao {
+  id: string
+  nome: string
+  produtoId: number
+  produtoNome: string
+  produtoTipo: TipoItemComposicao
+  vendavel: boolean
+  unidade: Unidade
+  totalUnidades: number
+  descricaoMontagem: string
+  temEmbalagem: boolean
+  custoPecas: number | null
+  custoEmbalagem: number | null
+  custoEstimado: number | null
+  custoIncompleto: boolean
+  pendencias: string[]
+  envioPorPedido: CustoEnvioComposicao | null
+  tamanho: TamanhoKitInput & { id: number } | null
+}
+
+export interface CustoEnvioComposicao {
+  custoEstimado: number | null
+  custoIncompleto: boolean
+  pendencias: string[]
+}
+
+export interface ParteVariacaoInput {
+  itemId: number
+  quantidade: number | null
+}
+
+export interface TamanhoKitInput {
+  nome?: string
+  partes?: ParteVariacaoInput[]
+  totalUnidades: number
+  multiplicador: number
+  embalagemId: number | null
+  parteEmbalagemId?: number | null
+  quantidadeParteEmbalagem?: number | null
+}
+
+export interface CatalogoComercialComposicao {
+  opcoes: OpcaoPrecificacao[]
+  envioPorPedido: CustoEnvioComposicao | null
+}
+
+export interface LinhaComposicaoComercial {
+  itemId: number
+  nome: string
+  unidade: Unidade
+  quantidade: number | null
+  /** Quantidades da receita de uma unidade deste item. */
+  partes: LinhaComposicaoComercial[]
+}
+
+export interface DetalheComposicaoComercial {
+  pecas: LinhaComposicaoComercial[]
+  itensComuns?: LinhaComposicaoComercial[]
+  embalagem: LinhaComposicaoComercial[]
+  envioPorPedido: LinhaComposicaoComercial[]
 }
 
 export interface CompraComposicao {
@@ -573,7 +645,7 @@ export interface LoteProducaoComposicao {
   varianteId: number | null
   varianteNome: string | null
   tamanhoKitId: number | null
-  totalCaixas: number | null
+  totalUnidades: number | null
   quantidade: number
   custoUnitarioEstimado: number
   custoReal: number

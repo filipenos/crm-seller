@@ -2,11 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ActionResult,
   AppSettings,
+  CatalogoComercialComposicao,
   Compra,
   CustoPedido,
+  DetalheComposicaoComercial,
+  FonteCustoComposicao,
   Insumo,
   LinhaFabricacao,
   MovimentoEstoque,
+  OpcaoPrecificacao,
   Produto,
   Receita,
   TipoReceita,
@@ -22,6 +26,7 @@ import type {
   ShopeeConnectionStatus,
   StageActionKind,
   StatusHistoryEntry,
+  TamanhoKitInput,
   WorkflowStage,
   SyncResult,
   TrackingRefreshResult,
@@ -224,14 +229,20 @@ const api = {
       ipcRenderer.invoke('fabricacao:consumoDoPedido', orderSn)
   },
   composicao: {
-    resumo: (): Promise<ResumoComposicao> => ipcRenderer.invoke('composicao:resumo'),
+    resumo: (scope?: 'cadastros' | 'compras' | 'operacao'): Promise<ResumoComposicao> => ipcRenderer.invoke('composicao:resumo', scope),
+    opcoesPrecificacao: (): Promise<OpcaoPrecificacao[]> =>
+      ipcRenderer.invoke('composicao:opcoesPrecificacao'),
+    catalogoComercial: (): Promise<CatalogoComercialComposicao> =>
+      ipcRenderer.invoke('composicao:catalogoComercial'),
+    detalheComercial: (opcaoId: string): Promise<DetalheComposicaoComercial> =>
+      ipcRenderer.invoke('composicao:detalheComercial', opcaoId),
     criarItem: (input: {
       nome: string
       tipo: string
       unidade: string
-      vendavel?: boolean
       controlaEstoque?: boolean
       custoReferencia?: number | null
+      fonteCusto?: FonteCustoComposicao
       perdaPercentual?: number
       observacao?: string | null
     }): Promise<number> => ipcRenderer.invoke('composicao:criarItem', input),
@@ -239,9 +250,9 @@ const api = {
       nome?: string
       tipo?: string
       unidade?: string
-      vendavel?: boolean
       controlaEstoque?: boolean
       custoReferencia?: number | null
+      fonteCusto?: FonteCustoComposicao
       perdaPercentual?: number
       observacao?: string | null
     }): Promise<void> => ipcRenderer.invoke('composicao:atualizarItem', id, input),
@@ -252,9 +263,9 @@ const api = {
       ipcRenderer.invoke('composicao:atualizarVariante', id, nome),
     removerVariante: (id: number): Promise<void> =>
       ipcRenderer.invoke('composicao:removerVariante', id),
-    criarTamanhoKit: (input: { itemId: number; totalCaixas: number; multiplicador: number }): Promise<void> =>
+    criarTamanhoKit: (input: TamanhoKitInput & { itemId: number }): Promise<void> =>
       ipcRenderer.invoke('composicao:criarTamanhoKit', input),
-    atualizarTamanhoKit: (id: number, input: { totalCaixas: number; multiplicador: number }): Promise<void> =>
+    atualizarTamanhoKit: (id: number, input: TamanhoKitInput): Promise<void> =>
       ipcRenderer.invoke('composicao:atualizarTamanhoKit', id, input),
     removerTamanhoKit: (id: number): Promise<void> =>
       ipcRenderer.invoke('composicao:removerTamanhoKit', id),
@@ -289,8 +300,8 @@ const api = {
       quantidade: number
       observacao?: string | null
     }): Promise<void> => ipcRenderer.invoke('composicao:ajustarEstoque', input),
-    preverProducao: (itemId: number, quantidade: number): Promise<ConsumoProducao[]> =>
-      ipcRenderer.invoke('composicao:preverProducao', itemId, quantidade),
+    preverProducao: (itemId: number, quantidade: number, kitSizeId?: number | null): Promise<ConsumoProducao[]> =>
+      ipcRenderer.invoke('composicao:preverProducao', itemId, quantidade, kitSizeId),
     registrarLote: (input: {
       itemId: number
       variantId?: number | null
