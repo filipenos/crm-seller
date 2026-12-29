@@ -16,13 +16,19 @@
     "postinstall": "electron-builder install-app-deps",
     "build:win": "electron-vite build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:linux": "electron-vite build && electron-builder --linux",
+    "build:web": "vite build --config vite.web.config.ts && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.site.json",
+    "dev:web": "npm run build:web && wrangler dev",
+    "deploy:web": "node scripts/deploy-web.mjs",
+    "test:web": "esbuild scripts/check-web-composition.ts --bundle --platform=node --format=esm --packages=external --alias:@shared=./src/shared --alias:electron=./scripts/electron-test-stub.ts --outfile=node_modules/.cache/crm-seller-check-web-composition.mjs && NODE_ENV=test node node_modules/.cache/crm-seller-check-web-composition.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "electron-updater": "^6.8.9",
+    "jose": "6.3.1",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.1.2",
@@ -33,7 +39,8 @@
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "typescript": "^7.0.2",
-    "vite": "^7.3.6"
+    "vite": "^7.3.6",
+    "wrangler": "4.134.0"
   },
   "allowScripts": {
     "electron-winstaller@5.4.0": true,

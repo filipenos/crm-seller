@@ -1,0 +1,76 @@
+.web-app .sidebar-footer {
+  margin-top: auto;
+  padding: 16px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+@media (max-width: 760px) {
+  .web-app { display: block; }
+  .web-app .sidebar { position: static; width: 100%; min-height: auto; }
+  .web-app .sidebar nav { display: flex; flex-wrap: wrap; }
+  .web-app .sidebar nav button { flex: 1 0 auto; }
+  .web-app .sidebar-footer { display: none; }
+  .web-app .content { margin-left: 0; padding: 16px; }
+}
+
+.painel-faixa { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+.painel-faixa-cabecalho { display: flex; justify-content: space-between; gap: 20px; align-items: start; margin-bottom: 14px; }
+.painel-faixa-cabecalho h2 { font-size: 17px; margin: 0 0 3px; }
+.painel-faixa-cabecalho p { margin: 0; font-size: 13px; }
+.painel-faixa-resumo { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px; font-size: 13px; white-space: nowrap; }
+.painel-navegacao { display: grid; grid-template-columns: 20px minmax(0, 1fr) 20px; align-items: stretch; gap: 5px; }
+.painel-seta { border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; padding: 0; }
+.painel-seta:hover:not(:disabled), .painel-seta:focus-visible { background: var(--accent-soft); color: var(--accent); }
+.painel-seta:disabled { opacity: 0.45; cursor: default; }
+.painel-dias { display: grid; grid-template-columns: repeat(7, minmax(140px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 3px; }
+.painel-dia { background: #fff; border: 1px solid var(--border); border-radius: 9px; padding: 11px; min-width: 140px; }
+.painel-dia[role="button"] { cursor: pointer; }
+.painel-dia[role="button"]:hover, .painel-dia[role="button"]:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
+.painel-dia.hoje { border-color: var(--accent); background: var(--accent-soft); }
+.painel-dia h3 { display: flex; justify-content: space-between; gap: 5px; margin: 0 0 12px; font-size: 13px; text-transform: capitalize; }
+.painel-dia h3 small { color: var(--accent); font-size: 11px; }
+.painel-dia-pedidos { margin-bottom: 10px; font-size: 12px; }
+.painel-dia-pedidos strong { font-size: 20px; }
+.painel-dia dl { margin: 0; display: grid; gap: 6px; font-size: 12px; }
+.painel-dia dl div { display: flex; justify-content: space-between; gap: 5px; }
+.painel-dia dt { color: var(--muted); }
+.painel-dia dd { margin: 0; font-weight: 600; white-space: nowrap; }
+.painel-observacao { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+
+/* ---------- relatório gerencial ---------- */
+.report-page { max-width: 1500px; display: flex; flex-direction: column; gap: 16px; }
+.report-page .page-header { margin-bottom: 0; }
+.report-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+.report-filters label { display: grid; gap: 5px; min-width: 170px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.report-filters input, .report-filters select { min-height: 36px; background: #fff; }
+.report-filters button { min-height: 36px; padding: 7px 16px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; white-space: nowrap; }
+.report-filters button:hover:not(:disabled) { color: #fff; background: #d94225; }
+.report-filters button:disabled { opacity: .65; cursor: wait; }
+.report-range { margin: 0; color: var(--muted); font-size: 13px; }
+.report-section { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+.report-section h2 { margin: 0 0 14px; font-size: 17px; }
+.report-section > p { margin: 12px 0 0; line-height: 1.45; }
+.report-section > h2 + p { margin: -6px 0 14px; }
+.report-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.report-section-head small { color: var(--muted); }
+.report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+.report-kpi { min-width: 0; min-height: 94px; display: flex; flex-direction: column; gap: 6px; padding: 13px; background: #fff; border: 1px solid var(--border); border-radius: 9px; }
+.report-kpi span, .report-kpi small { color: var(--muted); font-size: 12px; }
+.report-kpi strong { font-size: 22px; font-weight: 650; overflow-wrap: anywhere; }
+.report-breakdown { display: flex; flex-wrap: wrap; gap: 10px 25px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+.report-breakdown b { margin-left: 4px; color: var(--text); }
+.report-table-wrap { overflow-x: auto; }
+.report-table { width: 100%; min-width: 860px; }
+.report-coverage { padding: 10px 12px; border: 1px solid #f4d39c; border-radius: 7px; background: #fff6e5; color: #775316; font-size: 12px; }
+.report-recurring-list { display: grid; gap: 6px; margin-top: 12px; }
+.report-recurring-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; text-align: left; color: var(--text); }
+.report-recurring-list button:hover { border-color: var(--accent); }
+.report-recurring-list button small { color: var(--muted); margin-left: auto; }
+.orders-buyer-filter { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); font-size: 13px; }
+.orders-buyer-filter button { margin-left: auto; }
+
+.work-tip { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.work-tip-icon { position: relative; color: var(--accent); font-size: 16px; cursor: help; }
+.work-tip-icon [role="tooltip"] { display: none; position: absolute; z-index: 5; bottom: calc(100% + 8px); left: -20px; width: min(320px, 75vw); padding: 9px 11px; border-radius: 7px; background: var(--text); color: var(--panel); font-size: 12px; line-height: 1.4; box-shadow: 0 5px 18px #0002; }
+.work-tip-icon:hover [role="tooltip"], .work-tip-icon:focus [role="tooltip"] { display: block; }

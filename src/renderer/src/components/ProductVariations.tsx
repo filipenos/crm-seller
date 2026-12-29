@@ -1,3 +1,4 @@
+import { useCompositionApi } from '../composition-api'
 import { useState } from 'react'
 import { formatCompositionCost } from '../composition-cost'
 import type { ItemComposicao, ParteVariacaoInput, TamanhoKitComposicao, TamanhoKitInput } from '@shared/types'
@@ -12,20 +13,21 @@ export function ProductVariations({ item, itens, tamanhos, salvando, run }: {
   salvando: boolean
   run: Run
 }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [edicao, setEdicao] = useState<TamanhoKitComposicao | null | undefined>(undefined)
   const disponiveis = itens.filter((candidate) => candidate.tipo !== 'PRODUTO')
   const nomes = new Map(disponiveis.map((candidate) => [candidate.id, candidate.nome]))
 
   const salvar = async (input: TamanhoKitInput): Promise<void> => {
     const ok = await run(() => edicao
-      ? window.api.composicao.atualizarTamanhoKit(edicao.id, input)
-      : window.api.composicao.criarTamanhoKit({ ...input, itemId: item.id }))
+      ? compositionApi.atualizarTamanhoKit(edicao.id, input)
+      : compositionApi.criarTamanhoKit({ ...input, itemId: item.id }))
     if (ok) setEdicao(undefined)
   }
 
   const remover = async (tamanho: TamanhoKitComposicao): Promise<void> => {
     if (!window.confirm(`Remover a variação "${tamanho.nome}"?`)) return
-    if (await run(() => window.api.composicao.removerTamanhoKit(tamanho.id))) setEdicao(undefined)
+    if (await run(() => compositionApi.removerTamanhoKit(tamanho.id))) setEdicao(undefined)
   }
 
   return <section className="component-recipe" aria-label="Variações">

@@ -5,12 +5,13 @@ import ProductPricing from '../components/ProductPricing'
 
 interface Props {
   dataVersion: number
+  carregarCatalogo?: () => Promise<Produto[]>
   onSimularShopee: (cenario: ShopeePricingStart) => void
 }
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 
-export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): React.JSX.Element {
+export default function ProdutosPage({ dataVersion, onSimularShopee, carregarCatalogo }: Props): React.JSX.Element {
   const [produtos, setProdutos] = useState<Produto[]>([])
   const [linhas, setLinhas] = useState<LinhaFabricacao[]>([])
   const [sincronizando, setSincronizando] = useState(false)
@@ -21,12 +22,18 @@ export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): R
   const carregar = async (): Promise<void> => {
     setLoading(true)
     try {
+      if (carregarCatalogo) {
+        setProdutos(await carregarCatalogo())
+        return
+      }
       const [novosProdutos, novasLinhas] = await Promise.all([
         window.api.produtos.list(),
         window.api.fabricacao.linhas()
       ])
       setProdutos(novosProdutos)
       setLinhas(novasLinhas)
+    } catch {
+      setAviso('Não foi possível carregar o catálogo.')
     } finally {
       setLoading(false)
     }
@@ -34,7 +41,7 @@ export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): R
 
   useEffect(() => {
     if (aba === 'catalogo') void carregar()
-  }, [aba, dataVersion])
+  }, [aba, dataVersion, carregarCatalogo])
 
   const sincronizar = async (): Promise<void> => {
     setSincronizando(true)
@@ -73,9 +80,9 @@ export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): R
           <span className="muted">
             {produtos.length} produtos · {totalCaixas.toLocaleString('pt-BR')} caixas vendidas
           </span>
-          <button className="botao primario" onClick={() => void sincronizar()} disabled={sincronizando}>
+          {!carregarCatalogo && <button className="botao primario" onClick={() => void sincronizar()} disabled={sincronizando}>
             {sincronizando ? 'Sincronizando…' : '↻ Sincronizar'}
-          </button>
+          </button>}
         </div>
         {aviso && <div className="aviso">{aviso}</div>}
 
@@ -122,7 +129,7 @@ export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): R
                   )}
                 </td>
                 <td>
-                  <select
+                  {carregarCatalogo ? p.linhaNome ?? 'Padrão' : <select
                     value={p.linhaId ?? ''}
                     onChange={(e) => void mudarLinha(p.itemId, e.target.value)}
                   >
@@ -134,19 +141,19 @@ export default function ProdutosPage({ dataVersion, onSimularShopee }: Props): R
                           {l.nome}
                         </option>
                       ))}
-                  </select>
+                  </select>}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>}
 
-        <p className="muted small">
+        {carregarCatalogo ? <p className="muted small">Catálogo sincronizado pelo aplicativo.</p> : <p className="muted small">
           A lista sai dos próprios pedidos — cada item vendido carrega o produto e a variação, então
           ela existe sem sincronizar nada. Sincronizar acrescenta o que os pedidos não sabem: preço de
           hoje, estoque anunciado e produtos que ainda não venderam. O custo por caixa é a média dos
           modelos da composição atual, e só conta o que tem quantidade e compra registradas.
-        </p>
+        </p>}
       </>}
     </div>
   )

@@ -52,3 +52,10 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Cloudflare Workers e artefatos do painel web
+.dev.vars*
+!.dev.vars.example
+!.env.cloudflare.example
+.wrangler/
+dist-web/

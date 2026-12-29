@@ -1,3 +1,4 @@
+import { useCompositionApi } from '../composition-api'
 import { useEffect, useMemo, useState } from 'react'
 import {
   TIPO_ITEM_COMPOSICAO_LABELS,
@@ -36,6 +37,7 @@ function errorMessage(reason: unknown): string {
 }
 
 export default function ProducaoPage({ dataVersion }: Props): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [tab, setTab] = useState<Tab>('materiais')
   const [componenteSelecionado, setComponenteSelecionado] = useState<number | null>(null)
   const [materiaisTab, setMateriaisTab] = useState<'cadastro' | 'compras'>('cadastro')
@@ -50,7 +52,7 @@ export default function ProducaoPage({ dataVersion }: Props): React.JSX.Element 
   const load = async (showLoading = true): Promise<void> => {
     if (showLoading) setLoading(true)
     setError(null)
-    try { setSummary(await window.api.composicao.resumo(scope)) }
+    try { setSummary(await compositionApi.resumo(scope)) }
     catch (reason) { setError(errorMessage(reason)) }
     finally { if (showLoading) setLoading(false) }
   }
@@ -112,6 +114,7 @@ function ItemsTab({ summary, run, materiaPrima, salvando, itemInicial, aoSelecio
   itemInicial?: number | null
   aoSelecionar?: (id: number) => void
 }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   type ItemForm = { id: number | null; nome: string; tipo: TipoItemComposicao; unidade: string; controlaEstoque: boolean; custoReferencia: string; fonteCusto: FonteCustoComposicao; perdaPercentual: string; observacao: string }
   const emptyForm = (): ItemForm => ({
     id: null, nome: '', tipo: materiaPrima ? 'MATERIA_PRIMA' : 'COMPONENTE', unidade: 'un',
@@ -162,8 +165,8 @@ function ItemsTab({ summary, run, materiaPrima, salvando, itemInicial, aoSelecio
     }
     const id = form.id
     const ok = await run(async () => {
-      if (id !== null) return window.api.composicao.atualizarItem(id, input)
-      const newId = await window.api.composicao.criarItem(input)
+      if (id !== null) return compositionApi.atualizarItem(id, input)
+      const newId = await compositionApi.criarItem(input)
       setSelectedId(newId)
       aoSelecionar?.(newId)
     })
@@ -171,7 +174,7 @@ function ItemsTab({ summary, run, materiaPrima, salvando, itemInicial, aoSelecio
   }
   const addVariant = async (): Promise<void> => {
     if (!selected || !variantName.trim()) return
-    if (await run(() => window.api.composicao.criarVariante(selected.id, variantName))) setVariantName('')
+    if (await run(() => compositionApi.criarVariante(selected.id, variantName))) setVariantName('')
   }
   return <div className="cadastro-layout">
     <section>
@@ -197,7 +200,7 @@ function ItemsTab({ summary, run, materiaPrima, salvando, itemInicial, aoSelecio
         <label className="full">Observações<textarea value={form.observacao} onChange={(e) => setForm({ ...form, observacao: e.target.value })} /></label>
         <label className="check"><input type="checkbox" checked={form.controlaEstoque} onChange={(e) => setForm({ ...form, controlaEstoque: e.target.checked })} /> Controlar estoque</label>
       </div><div className="form-actions"><button className="primario" onClick={() => void save()}>Salvar item</button><button onClick={() => setForm(null)}>Cancelar</button></div></> : selected ? <>
-        <div className="section-toolbar"><div><h3>{selected.nome}</h3><p className="muted">{TIPO_ITEM_COMPOSICAO_LABELS[selected.tipo]} · controlado em {selected.unidade}</p></div><div><button onClick={() => startEdit(selected)}>Editar item</button> <button className="apagar" onClick={() => { if (window.confirm(`Remover "${selected.nome}"? Ele também será retirado das estruturas em que aparece.`)) void run(() => window.api.composicao.removerItem(selected.id)) }}>Remover</button></div></div>
+        <div className="section-toolbar"><div><h3>{selected.nome}</h3><p className="muted">{TIPO_ITEM_COMPOSICAO_LABELS[selected.tipo]} · controlado em {selected.unidade}</p></div><div><button onClick={() => startEdit(selected)}>Editar item</button> <button className="apagar" onClick={() => { if (window.confirm(`Remover "${selected.nome}"? Ele também será retirado das estruturas em que aparece.`)) void run(() => compositionApi.removerItem(selected.id)) }}>Remover</button></div></div>
         {selected.tipo !== 'PRODUTO' && <dl className="item-details">
           <div><dt>{materiaPrima ? 'Custo atual' : 'Custo da receita'}</dt>
             <dd>{selected.custoEstimado === null ? 'Pendente' : `${selected.custoIncompleto ? 'A partir de ' : ''}${money(selected.custoEstimado)} / ${selected.unidade}`}</dd>
@@ -215,7 +218,7 @@ function ItemsTab({ summary, run, materiaPrima, salvando, itemInicial, aoSelecio
           itens={summary.itens} salvando={salvando ?? false} run={run} />}
         <details className="composition-variants">
           <summary>Versões ou temas</summary>
-        <div className="variant-list">{selected.variantes.map((variant) => <div key={variant.id}>{editingVariant?.id === variant.id ? <><input value={editingVariant.nome} onChange={(e) => setEditingVariant({ ...editingVariant, nome: e.target.value })} /><button onClick={() => void run(() => window.api.composicao.atualizarVariante(variant.id, editingVariant.nome)).then((ok) => { if (ok) setEditingVariant(null) })}>Salvar</button><button onClick={() => setEditingVariant(null)}>Cancelar</button></> : <><span>{variant.nome}</span><button onClick={() => setEditingVariant({ id: variant.id, nome: variant.nome })}>Editar</button><button className="apagar" disabled={selected.variantes.length === 1} onClick={() => void run(() => window.api.composicao.removerVariante(variant.id))}>Remover</button></>}</div>)}</div>
+        <div className="variant-list">{selected.variantes.map((variant) => <div key={variant.id}>{editingVariant?.id === variant.id ? <><input value={editingVariant.nome} onChange={(e) => setEditingVariant({ ...editingVariant, nome: e.target.value })} /><button onClick={() => void run(() => compositionApi.atualizarVariante(variant.id, editingVariant.nome)).then((ok) => { if (ok) setEditingVariant(null) })}>Salvar</button><button onClick={() => setEditingVariant(null)}>Cancelar</button></> : <><span>{variant.nome}</span><button onClick={() => setEditingVariant({ id: variant.id, nome: variant.nome })}>Editar</button><button className="apagar" disabled={selected.variantes.length === 1} onClick={() => void run(() => compositionApi.removerVariante(variant.id))}>Remover</button></>}</div>)}</div>
         <div className="form-linha"><input value={variantName} onChange={(e) => setVariantName(e.target.value)} placeholder="Nova versão ou tema" /><button onClick={() => void addVariant()}>Adicionar versão</button></div>
         </details>
       </> : <div className="empty">Cadastre o primeiro item.</div>}
@@ -228,6 +231,7 @@ function RecipeEditor({ item, summary, run }: {
   summary: ResumoComposicao
   run: Run
 }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [childId, setChildId] = useState('')
   const [quantity, setQuantity] = useState('')
   const [partQuantities, setPartQuantities] = useState<Record<number, string>>({})
@@ -242,7 +246,7 @@ function RecipeEditor({ item, summary, run }: {
   const add = async (): Promise<void> => {
     setAddAttempted(true)
     if (!childId || (quantity.trim() !== '' && !validPositive(quantity))) return
-    if (await run(() => window.api.composicao.definirParte({
+    if (await run(() => compositionApi.definirParte({
       itemId: item.id, componenteId: Number(childId), quantidade: quantity.trim() ? numeric(quantity) : null
     }))) {
       setChildId('')
@@ -267,11 +271,11 @@ function RecipeEditor({ item, summary, run }: {
                 placeholder="A medir" onChange={(e) => setPartQuantities({ ...partQuantities, [part.id]: e.target.value })} />
                 <span className="muted"> {part.unidade} por {item.unidade}</span>
               </div>
-              <button onClick={() => void run(() => window.api.composicao.definirParte({
+              <button onClick={() => void run(() => compositionApi.definirParte({
                 itemId: item.id, componenteId: part.itemId,
                 quantidade: partQuantities[part.id]?.trim() ? numeric(partQuantities[part.id]) : null
               }))}>Salvar</button>
-              <button className="apagar" onClick={() => void run(() => window.api.composicao.removerParte(part.id))}>Remover</button>
+              <button className="apagar" onClick={() => void run(() => compositionApi.removerParte(part.id))}>Remover</button>
             </div>
           ))}
         </div>
@@ -299,6 +303,7 @@ function RecipeEditor({ item, summary, run }: {
 }
 
 function CostsTab({ summary, run }: { summary: ResumoComposicao; run: Run }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const materials = summary.itens.filter((item) => item.tipo === 'MATERIA_PRIMA')
   const [form, setForm] = useState({ purchaseId: null as number | null, itemId: '', variantId: '', volumes: '', conteudo: '1', unidadeVolume: '', valor: '', frete: '', data: today(), fornecedor: '' })
   const [attempted, setAttempted] = useState(false)
@@ -316,8 +321,8 @@ function CostsTab({ summary, run }: { summary: ResumoComposicao; run: Run }): Re
     if (!selected || !validPositive(form.volumes) || !validPositive(form.conteudo) || !validNonNegative(form.valor) || !form.data) return
     const input = { itemId: selected.id, variantId: form.variantId ? Number(form.variantId) : selected.variantes[0]?.id ?? null, quantidade: totalQuantity, valor: numeric(form.valor), frete: form.frete ? numeric(form.frete) : 0, compradoEm: new Date(`${form.data}T12:00:00`).getTime(), fornecedor: form.fornecedor || null }
     const ok = form.purchaseId === null
-      ? await run(() => window.api.composicao.registrarCompra(input))
-      : await run(() => window.api.composicao.atualizarCompra(form.purchaseId!, input))
+      ? await run(() => compositionApi.registrarCompra(input))
+      : await run(() => compositionApi.atualizarCompra(form.purchaseId!, input))
     if (ok) reset()
   }
   return <div className="costs-layout">
@@ -342,11 +347,12 @@ function CostsTab({ summary, run }: { summary: ResumoComposicao; run: Run }): Re
     </section>
 
 
-    <section className="cost-card"><h3>Histórico de compras</h3>{summary.compras.length === 0 ? <div className="empty">Nenhuma compra registrada.</div> : <div className="table-scroll"><table className="tabela"><thead><tr><th>Data</th><th>Item</th><th>Versão</th><th className="num">Quantidade</th><th className="num">Total</th><th className="num">Custo unitário</th><th>Fornecedor</th><th></th></tr></thead><tbody>{summary.compras.map((purchase) => { const item = summary.itens.find((candidate) => candidate.id === purchase.itemId); return <tr key={purchase.id}><td>{new Date(purchase.compradoEm).toLocaleDateString('pt-BR')}</td><td><b>{purchase.itemNome}</b></td><td>{purchase.varianteNome ?? 'Padrão'}</td><td className="num">{purchase.quantidade.toLocaleString('pt-BR')} {item?.unidade}</td><td className="num">{BRL.format(purchase.valor + purchase.frete)}</td><td className="num">{money(purchase.custoUnitario)}/{item?.unidade}</td><td>{purchase.fornecedor ?? '—'}</td><td className="acoes"><button onClick={() => setForm({ purchaseId: purchase.id, itemId: String(purchase.itemId), variantId: purchase.varianteId === null ? '' : String(purchase.varianteId), volumes: String(purchase.quantidade).replace('.', ','), conteudo: '1', unidadeVolume: item?.unidade ?? '', valor: String(purchase.valor).replace('.', ','), frete: String(purchase.frete).replace('.', ','), data: new Date(purchase.compradoEm).toISOString().slice(0, 10), fornecedor: purchase.fornecedor ?? '' })}>Editar</button><button className="danger" onClick={() => { if (window.confirm('Remover esta compra e sua entrada no estoque?')) void run(() => window.api.composicao.removerCompra(purchase.id)) }}>Remover</button></td></tr> })}</tbody></table></div>}</section>
+    <section className="cost-card"><h3>Histórico de compras</h3>{summary.compras.length === 0 ? <div className="empty">Nenhuma compra registrada.</div> : <div className="table-scroll"><table className="tabela"><thead><tr><th>Data</th><th>Item</th><th>Versão</th><th className="num">Quantidade</th><th className="num">Total</th><th className="num">Custo unitário</th><th>Fornecedor</th><th></th></tr></thead><tbody>{summary.compras.map((purchase) => { const item = summary.itens.find((candidate) => candidate.id === purchase.itemId); return <tr key={purchase.id}><td>{new Date(purchase.compradoEm).toLocaleDateString('pt-BR')}</td><td><b>{purchase.itemNome}</b></td><td>{purchase.varianteNome ?? 'Padrão'}</td><td className="num">{purchase.quantidade.toLocaleString('pt-BR')} {item?.unidade}</td><td className="num">{BRL.format(purchase.valor + purchase.frete)}</td><td className="num">{money(purchase.custoUnitario)}/{item?.unidade}</td><td>{purchase.fornecedor ?? '—'}</td><td className="acoes"><button onClick={() => setForm({ purchaseId: purchase.id, itemId: String(purchase.itemId), variantId: purchase.varianteId === null ? '' : String(purchase.varianteId), volumes: String(purchase.quantidade).replace('.', ','), conteudo: '1', unidadeVolume: item?.unidade ?? '', valor: String(purchase.valor).replace('.', ','), frete: String(purchase.frete).replace('.', ','), data: new Date(purchase.compradoEm).toISOString().slice(0, 10), fornecedor: purchase.fornecedor ?? '' })}>Editar</button><button className="danger" onClick={() => { if (window.confirm('Remover esta compra e sua entrada no estoque?')) void run(() => compositionApi.removerCompra(purchase.id)) }}>Remover</button></td></tr> })}</tbody></table></div>}</section>
   </div>
 }
 
 function ProductionTab({ summary, run }: { summary: ResumoComposicao; run: Run }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const producible = summary.itens.filter((item) => item.partes.length > 0)
   const [itemId, setItemId] = useState(String(producible[0]?.id ?? ''))
   const selectedItem = producible.find((item) => item.id === Number(itemId))
@@ -365,7 +371,7 @@ function ProductionTab({ summary, run }: { summary: ResumoComposicao; run: Run }
     setPreviewError(null)
     setConsumptions([])
     try {
-      setConsumptions(await window.api.composicao.preverProducao(Number(itemId), numeric(quantity), kitSizeId ? Number(kitSizeId) : null))
+      setConsumptions(await compositionApi.preverProducao(Number(itemId), numeric(quantity), kitSizeId ? Number(kitSizeId) : null))
     } catch (reason) {
       setPreviewError(errorMessage(reason))
     } finally {
@@ -374,7 +380,7 @@ function ProductionTab({ summary, run }: { summary: ResumoComposicao; run: Run }
   }
   const register = async (): Promise<void> => {
     if (!itemId || !consumptions.length) return
-    await run(() => window.api.composicao.registrarLote({ itemId: Number(itemId), variantId: variantId ? Number(variantId) : null, kitSizeId: kitSizeId ? Number(kitSizeId) : null, quantidade: numeric(quantity), produzidoEm: Date.now(), consumos: consumptions.map((item) => ({ itemId: item.itemId, variantId: item.varianteId, quantidade: item.quantidade })) }))
+    await run(() => compositionApi.registrarLote({ itemId: Number(itemId), variantId: variantId ? Number(variantId) : null, kitSizeId: kitSizeId ? Number(kitSizeId) : null, quantidade: numeric(quantity), produzidoEm: Date.now(), consumos: consumptions.map((item) => ({ itemId: item.itemId, variantId: item.varianteId, quantidade: item.quantidade })) }))
     setConsumptions([])
   }
   const total = consumptions.reduce((sum, item) => sum + (item.custoTotal ?? 0), 0)
@@ -385,12 +391,13 @@ function ProductionTab({ summary, run }: { summary: ResumoComposicao; run: Run }
 }
 
 function StockTab({ summary, run }: { summary: ResumoComposicao; run: Run }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [adjustment, setAdjustment] = useState<{ itemId: number; variantId: number; quantidade: string; observacao: string } | null>(null)
   const adjust = async (): Promise<void> => {
     if (!adjustment) return
     const amount = numeric(adjustment.quantidade)
     if (!Number.isFinite(amount) || amount === 0) return
-    await run(() => window.api.composicao.ajustarEstoque({ itemId: adjustment.itemId, variantId: adjustment.variantId, quantidade: amount, observacao: adjustment.observacao || 'Ajuste manual' }))
+    await run(() => compositionApi.ajustarEstoque({ itemId: adjustment.itemId, variantId: adjustment.variantId, quantidade: amount, observacao: adjustment.observacao || 'Ajuste manual' }))
     setAdjustment(null)
   }
   return <>{adjustment && <div className="composicao-editor-inline"><b>Ajustar estoque</b><input value={adjustment.quantidade} onChange={(e) => setAdjustment({ ...adjustment, quantidade: e.target.value })} placeholder="Quantidade (+ entrada, − saída)" autoFocus /><input value={adjustment.observacao} onChange={(e) => setAdjustment({ ...adjustment, observacao: e.target.value })} placeholder="Motivo" /><button className="primario" onClick={() => void adjust()}>Salvar</button><button onClick={() => setAdjustment(null)}>Cancelar</button></div>}<table className="tabela"><thead><tr><th>Item</th><th>Versão</th><th className="num">Saldo</th><th className="num">Custo médio</th><th></th></tr></thead><tbody>{summary.itens.filter((item) => item.controlaEstoque).flatMap((item) => item.variantes.map((variant) => <tr key={variant.id}><td>{item.nome}</td><td>{variant.nome}</td><td className="num">{variant.estoque.toLocaleString('pt-BR')} {item.unidade}</td><td className="num">{money(variant.custoMedio)}</td><td className="acoes"><button onClick={() => setAdjustment({ itemId: item.id, variantId: variant.id, quantidade: '', observacao: '' })}>Ajustar</button></td></tr>))}</tbody></table>

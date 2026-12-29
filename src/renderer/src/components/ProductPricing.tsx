@@ -1,3 +1,4 @@
+import { useCompositionApi } from '../composition-api'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parsePricingValue } from '@shared/pricing'
 import { todayInBrazil } from '@shared/shopee-pricing/domain/default-rules'
@@ -13,6 +14,7 @@ const PERCENT = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFracti
 export default function ProductPricing({ onSimularShopee }: {
   onSimularShopee: (cenario: ShopeePricingStart) => void
 }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [opcoes, setOpcoes] = useState<OpcaoPrecificacao[] | null>(null)
   const [erro, setErro] = useState(false)
   const [tentativa, setTentativa] = useState(0)
@@ -39,7 +41,7 @@ export default function ProductPricing({ onSimularShopee }: {
 
   useEffect(() => {
     let ativo = true
-    void window.api.composicao.opcoesPrecificacao().then(
+    void compositionApi.opcoesPrecificacao().then(
       (resultado) => { if (ativo) setOpcoes(resultado) },
       () => { if (ativo) setErro(true) }
     )

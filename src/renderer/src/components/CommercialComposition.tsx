@@ -1,3 +1,4 @@
+import { useCompositionApi } from '../composition-api'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { parsePricingValue } from '@shared/pricing'
 import { todayInBrazil } from '@shared/shopee-pricing/domain/default-rules'
@@ -16,6 +17,7 @@ export default function CommercialComposition({ dataVersion, onVerProduto }: {
   dataVersion: number
   onVerProduto: (id: number) => void
 }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [catalogo, setCatalogo] = useState<CatalogoComercialComposicao | null>(null)
   const [produto, setProduto] = useState<number | null>(null)
   const [painel, setPainel] = useState<OpcaoPrecificacao | null>(null)
@@ -27,7 +29,7 @@ export default function CommercialComposition({ dataVersion, onVerProduto }: {
 
   useEffect(() => {
     let ativo = true
-    void window.api.composicao.catalogoComercial().then(
+    void compositionApi.catalogoComercial().then(
       (data) => { if (ativo) setCatalogo(data) },
       () => { if (ativo) setErro(true) }
     )
@@ -183,13 +185,14 @@ function CommercialPriceTable({ itens, onVerComposicao }: {
 }
 
 function KitComposition({ kit }: { kit: OpcaoPrecificacao }): React.JSX.Element {
+  const compositionApi = useCompositionApi()
   const [detalhe, setDetalhe] = useState<DetalheComposicaoComercial | null>(null)
   const [erro, setErro] = useState(false)
   const [tentativa, setTentativa] = useState(0)
 
   useEffect(() => {
     let ativo = true
-    void window.api.composicao.detalheComercial(kit.id).then(
+    void compositionApi.detalheComercial(kit.id).then(
       (data) => { if (ativo) setDetalhe(data) },
       () => { if (ativo) setErro(true) }
     )
