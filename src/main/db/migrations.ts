@@ -487,7 +487,283 @@ const migrations: string[] = [
   ALTER TABLE order_income ADD COLUMN subsidio_frete_shopee REAL;
   `,
 
-  // 21 — receitas e embalagens comerciais dos kits de caixas e de laços.
+  // 21 — snapshots de desempenho. Uma sincronização reúne os dados na Shopee
+  // e grava tudo em um único batch, porque o Turso é remoto.
+  `
+  CREATE TABLE performance_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    period_start INTEGER NOT NULL,
+    period_end INTEGER NOT NULL,
+    synced_at INTEGER NOT NULL,
+    impressions REAL NOT NULL DEFAULT 0,
+    clicks REAL NOT NULL DEFAULT 0,
+    orders_count REAL NOT NULL DEFAULT 0,
+    units REAL NOT NULL DEFAULT 0,
+    sales REAL NOT NULL DEFAULT 0,
+    ads_impressions REAL NOT NULL DEFAULT 0,
+    ads_clicks REAL NOT NULL DEFAULT 0,
+    ads_orders REAL NOT NULL DEFAULT 0,
+    ads_sales REAL NOT NULL DEFAULT 0,
+    ads_cost REAL NOT NULL DEFAULT 0,
+    flash_viewers REAL NOT NULL DEFAULT 0,
+    flash_impressions REAL NOT NULL DEFAULT 0,
+    flash_clicks REAL NOT NULL DEFAULT 0,
+    flash_orders REAL NOT NULL DEFAULT 0,
+    flash_units REAL NOT NULL DEFAULT 0,
+    flash_sales REAL NOT NULL DEFAULT 0,
+    UNIQUE(period_start, period_end)
+  );
+
+  CREATE TABLE product_performance (
+    snapshot_id INTEGER NOT NULL REFERENCES performance_snapshots(id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    image_url TEXT,
+    impressions REAL NOT NULL DEFAULT 0,
+    clicks REAL NOT NULL DEFAULT 0,
+    visitors REAL NOT NULL DEFAULT 0,
+    likes REAL NOT NULL DEFAULT 0,
+    add_to_cart_buyers REAL NOT NULL DEFAULT 0,
+    orders_count REAL NOT NULL DEFAULT 0,
+    units REAL NOT NULL DEFAULT 0,
+    sales REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(snapshot_id, item_id)
+  );
+  CREATE INDEX idx_product_performance_item ON product_performance(item_id);
+
+  CREATE TABLE flash_sale_performance (
+    snapshot_id INTEGER NOT NULL REFERENCES performance_snapshots(id) ON DELETE CASCADE,
+    flash_sale_id TEXT NOT NULL,
+    start_time INTEGER NOT NULL,
+    end_time INTEGER NOT NULL,
+    status INTEGER,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    enabled_item_count INTEGER NOT NULL DEFAULT 0,
+    clicks REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(snapshot_id, flash_sale_id)
+  );
+  `,
+  // 22 — série diária de desempenho. Intervalos escolhidos na interface são
+  // somados no Turso, sem uma nova chamada à Shopee a cada troca de datas.
+  `
+  CREATE TABLE daily_performance (
+    day INTEGER PRIMARY KEY,
+    synced_at INTEGER NOT NULL,
+    shop_views REAL NOT NULL DEFAULT 0,
+    shop_visitors REAL NOT NULL DEFAULT 0,
+    product_clicks REAL NOT NULL DEFAULT 0,
+    orders_count REAL NOT NULL DEFAULT 0,
+    sales REAL NOT NULL DEFAULT 0,
+    ads_impressions REAL NOT NULL DEFAULT 0,
+    ads_clicks REAL NOT NULL DEFAULT 0,
+    ads_orders REAL NOT NULL DEFAULT 0,
+    ads_sales REAL NOT NULL DEFAULT 0,
+    ads_cost REAL NOT NULL DEFAULT 0
+  );
+  CREATE INDEX idx_daily_performance_synced ON daily_performance(synced_at);
+  `,
+  // 23 — produtos que não são caixas. A quantidade de laços vem da segunda
+  //      parte da variação "Cor,Quantidade"; os pedidos antigos são corrigidos
+  //      em uma consulta, sem reler a Shopee.
+  `
+  ALTER TABLE products ADD COLUMN kind TEXT NOT NULL DEFAULT 'CAIXAS';
+  ALTER TABLE order_items ADD COLUMN lacos INTEGER;
+
+  UPDATE products SET kind = 'LACOS'
+   WHERE lower(trim(name)) LIKE 'kit laço%'
+      OR lower(trim(name)) LIKE 'kit laco%'
+      OR lower(trim(name)) LIKE 'kit de laço%'
+      OR lower(trim(name)) LIKE 'kit de laco%';
+
+  UPDATE order_items SET lacos = CAST(trim(substr(model_name, instr(model_name, ',') + 1)) AS INTEGER)
+   WHERE item_id IN (SELECT item_id FROM products WHERE kind = 'LACOS')
+     AND instr(model_name, ',') > 0
+     AND CAST(trim(substr(model_name, instr(model_name, ',') + 1)) AS INTEGER) IN (10, 20, 30, 40);
+  `,
+  // 24 — previsão de entrega separada do prazo de postagem e da liberação do pagamento.
+  `
+  ALTER TABLE orders ADD COLUMN expected_delivery_at INTEGER;
+  `,
+  // 25 — horário em que a logística foi criada após a geração da etiqueta.
+  `
+  ALTER TABLE orders ADD COLUMN label_generated_at INTEGER;
+  UPDATE orders SET label_generated_at = (
+    SELECT MIN(e.happened_at) FROM order_events e
+     WHERE e.order_sn = orders.order_sn AND e.source = 'logistics'
+       AND LOWER(TRIM(e.description)) = 'pedido em preparação'
+  ) WHERE EXISTS (
+    SELECT 1 FROM order_events e WHERE e.order_sn = orders.order_sn
+      AND e.source = 'logistics' AND LOWER(TRIM(e.description)) = 'pedido em preparação'
+  );
+  `,
+  // 26 — restaura o horário real do extrato, que sincronizações posteriores
+  // sobrescreviam com a data aproximada derivada do número do pedido.
+  `
+  WITH exact AS (
+    SELECT i.order_sn,
+      MIN(CASE WHEN CAST(json_extract(t.value, '$.ctime') AS INTEGER) < 10000000000
+        THEN CAST(json_extract(t.value, '$.ctime') AS INTEGER) * 1000
+        ELSE CAST(json_extract(t.value, '$.ctime') AS INTEGER) END) AS created_at
+    FROM order_income i, json_each(i.raw_json, '$.tracking_info_list') t
+    WHERE i.raw_json IS NOT NULL
+      AND json_type(t.value, '$.ctime') IN ('integer', 'real')
+      AND CAST(json_extract(t.value, '$.ctime') AS INTEGER) > 0
+    GROUP BY i.order_sn
+  )
+  UPDATE orders SET created_at_shopee = (
+    SELECT created_at FROM exact WHERE exact.order_sn = orders.order_sn
+  ) WHERE order_sn IN (SELECT order_sn FROM exact)
+    AND created_at_shopee IS NOT (
+      SELECT created_at FROM exact WHERE exact.order_sn = orders.order_sn
+    );
+  `,
+  // 27 — evita repetir consultas históricas de rastreio na Shopee.
+  `
+  CREATE TABLE report_tracking_audit (
+    order_sn TEXT PRIMARY KEY REFERENCES orders(order_sn) ON DELETE CASCADE,
+    checked_at INTEGER NOT NULL
+  );
+  `,
+  // 28 — o controle de rastreio pertence à sincronização, não ao relatório.
+  `
+  ALTER TABLE report_tracking_audit RENAME TO tracking_audit;
+  `,
+  // 29 — vínculo do anúncio com a pasta local do tema.
+  `
+  ALTER TABLE products ADD COLUMN template_key TEXT;
+  `,
+  // 30 — produção por item, com fluxos separados de caixas e laços.
+  `
+  UPDATE orders SET stage_id = NULL;
+  DELETE FROM stage_actions;
+  DELETE FROM workflow_stages;
+
+  CREATE TABLE production_flows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    product_kind TEXT NOT NULL UNIQUE
+  );
+  CREATE TABLE production_stages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    flow_id INTEGER NOT NULL REFERENCES production_flows(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    color TEXT,
+    UNIQUE(flow_id, code)
+  );
+  CREATE INDEX idx_production_stages_flow ON production_stages(flow_id, position);
+  CREATE TABLE production_stage_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stage_id INTEGER NOT NULL REFERENCES production_stages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    UNIQUE(stage_id, kind)
+  );
+  CREATE TABLE order_item_work (
+    order_sn TEXT NOT NULL REFERENCES orders(order_sn) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    stage_id INTEGER NOT NULL REFERENCES production_stages(id),
+    art_generated_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(order_sn, item_id, model_id)
+  );
+  CREATE TABLE order_item_work_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_sn TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    from_stage TEXT,
+    to_stage TEXT NOT NULL,
+    happened_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_order_item_work_events_order ON order_item_work_events(order_sn, happened_at);
+
+  INSERT INTO production_flows (id, code, name, product_kind) VALUES
+    (1, 'boxes', 'Kit de caixas', 'CAIXAS'),
+    (2, 'bows', 'Kit de laços', 'LACOS');
+  INSERT INTO production_stages (id, flow_id, code, name, position, color) VALUES
+    (1, 1, 'WAITING_DATA', 'Aguardando dados', 1, '#f59e0b'),
+    (2, 1, 'DATA_RECEIVED', 'Dados recebidos', 2, '#3b82f6'),
+    (3, 1, 'ART_REVIEW', 'Arte em revisão', 3, '#8b5cf6'),
+    (4, 1, 'ART_APPROVED', 'Arte aprovada', 4, '#0ea5e9'),
+    (5, 1, 'PRINTING', 'Imprimindo', 5, '#06b6d4'),
+    (6, 1, 'PRINTED', 'Impresso', 6, '#14b8a6'),
+    (7, 1, 'CUT', 'Cortado', 7, '#22c55e'),
+    (8, 1, 'FOLDED', 'Dobrado', 8, '#65a30d'),
+    (9, 1, 'GLUED', 'Colado', 9, '#84cc16'),
+    (10, 1, 'PACKED', 'Embalado', 10, '#16a34a'),
+    (11, 2, 'TO_PRODUCE', 'A produzir', 1, '#f59e0b'),
+    (12, 2, 'PRODUCING', 'Produzindo', 2, '#3b82f6'),
+    (13, 2, 'READY', 'Pronto', 3, '#14b8a6'),
+    (14, 2, 'PACKED', 'Embalado', 4, '#16a34a');
+  INSERT INTO production_stage_actions (stage_id, kind, label, position) VALUES
+    (1, 'RECEIVE_DATA', 'Dados recebidos', 1),
+    (2, 'GENERATE_ART', 'Gerar arte', 1),
+    (3, 'EDIT_ART', 'Editar arte', 1),
+    (3, 'APPROVE_ART', 'Aprovar arte', 2),
+    (4, 'PRINT_ART', 'Abrir para imprimir', 1),
+    (5, 'RETRY_PRINT', 'Abrir PDF novamente', 1),
+    (5, 'CONFIRM_PRINT', 'Impressão concluída', 2),
+    (6, 'ADVANCE', 'Marcar cortado', 1),
+    (7, 'ADVANCE', 'Marcar dobrado', 1),
+    (8, 'ADVANCE', 'Marcar colado', 1),
+    (9, 'ADVANCE', 'Marcar embalado', 1),
+    (11, 'ADVANCE', 'Iniciar produção', 1),
+    (12, 'ADVANCE', 'Marcar pronto', 1),
+    (13, 'ADVANCE', 'Marcar embalado', 1);
+  `,
+  // 31 — pedidos escolhidos para o trabalho atual, independente do prazo.
+  `
+  CREATE TABLE current_work_orders (
+    order_sn TEXT PRIMARY KEY REFERENCES orders(order_sn) ON DELETE CASCADE,
+    selected_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_current_work_selected ON current_work_orders(selected_at);
+  `,
+  // 32 — distinguir a hora confirmada pela Shopee da data deduzida do número.
+  `
+  ALTER TABLE orders ADD COLUMN created_at_verified INTEGER NOT NULL DEFAULT 0;
+  UPDATE orders SET created_at_verified = 1
+    WHERE EXISTS (
+      SELECT 1 FROM order_income i
+      JOIN json_each(i.raw_json, '$.tracking_info_list') event
+      WHERE i.order_sn = orders.order_sn
+        AND json_extract(event.value, '$.old_status') = 0
+        AND json_extract(event.value, '$.new_status') = 1
+        AND json_extract(event.value, '$.ctime') * 1000 = orders.created_at_shopee
+    );
+  CREATE INDEX idx_orders_sale_date_verified ON orders(created_at_verified, created_at_shopee);
+  `,
+  // 33 — marcos distintos do rastreio; prazo de postagem continua em ship_by_date.
+  `
+  ALTER TABLE orders ADD COLUMN posted_at INTEGER;
+  ALTER TABLE orders ADD COLUMN collected_at INTEGER;
+  UPDATE orders SET posted_at = (
+    SELECT MIN(e.happened_at) FROM order_events e
+    WHERE e.order_sn = orders.order_sn AND e.source = 'logistics'
+      AND LOWER(e.description) LIKE '%postado%'
+  );
+  UPDATE orders SET collected_at = (
+    SELECT MIN(e.happened_at) FROM order_events e
+    WHERE e.order_sn = orders.order_sn AND e.source = 'logistics'
+      AND LOWER(e.description) LIKE '%coletado%'
+  );
+  UPDATE order_income SET previsto_para = recebido_em, recebido_em = NULL
+  WHERE recebido_em IS NOT NULL AND raw_json IS NOT NULL AND json_valid(raw_json)
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(order_income.raw_json, '$.tracking_info_list') e
+      WHERE json_extract(e.value, '$.old_status') = 14
+        AND json_extract(e.value, '$.new_status') = 11
+    );
+  UPDATE orders SET escrow_released_at = NULL
+  WHERE order_sn IN (SELECT order_sn FROM order_income WHERE recebido_em IS NULL);
+  `,
+
+  // 34 — receitas e embalagens comerciais dos kits de caixas e de laços.
   `
   ALTER TABLE composition_kit_sizes ADD COLUMN packaging_item_id INTEGER
     REFERENCES composition_items(id) ON DELETE RESTRICT;
@@ -603,7 +879,7 @@ const migrations: string[] = [
 
   `,
 
-  // 22 — fonte do custo por insumo e embalagem compartilhada entre tamanhos.
+  // 35 — fonte do custo por insumo e embalagem compartilhada entre tamanhos.
   `
   ALTER TABLE composition_items ADD COLUMN cost_source TEXT CHECK(cost_source IN ('BASE', 'MEDIA'));
   ALTER TABLE composition_items ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
@@ -677,7 +953,7 @@ const migrations: string[] = [
 
   `,
 
-  // 23 — caixas e laços usam a mesma etiqueta de envio.
+  // 36 — caixas e laços usam a mesma etiqueta de envio.
   `
   UPDATE composition_parts AS part SET child_item_id = (SELECT id FROM composition_items WHERE slug = 'etiqueta')
     WHERE child_item_id = (SELECT id FROM composition_items WHERE slug = 'adesivo-kit-lacos')
@@ -709,7 +985,7 @@ const migrations: string[] = [
 
   `,
 
-  // 24 — envelope e etiqueta são consumidos por pedido.
+  // 37 — envelope e etiqueta são consumidos por pedido.
   `
   INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
     SELECT 'embalagem-envio-pedido', 'Embalagem de envio', 'COMPONENTE', 'un', 0, 0,
@@ -742,7 +1018,7 @@ const migrations: string[] = [
 
   `,
 
-  // 25 — laço simples, laço com pérola e laço com fitilho têm receitas próprias.
+  // 38 — laço simples, laço com pérola e laço com fitilho têm receitas próprias.
   `
   INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
     SELECT 'laco-com-fitilho', 'Laço com fitilho', 'COMPONENTE', 'un', 0, 0,
@@ -793,7 +1069,7 @@ const migrations: string[] = [
 
   `,
 
-  // 26 — a ficha de produto monta variações usando os componentes existentes.
+  // 39 — a ficha de produto monta variações usando os componentes existentes.
   `
   INSERT INTO composition_items (slug, name, kind, unit, sellable, stock_controlled, created_at, updated_at)
     SELECT 'produto-composicao-' || id,
@@ -827,11 +1103,11 @@ const migrations: string[] = [
   UPDATE composition_kit_sizes SET commercial = 0
     WHERE EXISTS (SELECT 1 FROM composition_items WHERE slug = 'produto-composicao-' || kit_item_id);
 
-  UPDATE composition_items SET sellable = CASE WHEN slug LIKE 'produto-composicao-%' THEN 1 ELSE 0 END;
-  ALTER TABLE composition_items RENAME COLUMN sellable TO is_product;
+  ALTER TABLE composition_items ADD COLUMN is_product INTEGER NOT NULL DEFAULT 0 CHECK(is_product IN (0, 1));
+  UPDATE composition_items SET is_product = 1 WHERE slug LIKE 'produto-composicao-%';
   `,
 
-  // 27 — os itens comuns e as receitas das variações são editáveis separadamente.
+  // 40 — os itens comuns e as receitas das variações são editáveis separadamente.
   `
   ALTER TABLE composition_kit_sizes ADD COLUMN variant_name TEXT;
 

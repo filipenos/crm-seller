@@ -357,7 +357,7 @@ try {
   const legacy = createClient({ url: legacyUrl, intMode: 'number' })
   try {
     await legacy.execute('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)')
-    const legacyVersion = 20
+    const legacyVersion = 33
     for (let index = 0; index < legacyVersion; index++) {
       await legacy.batch([
         ...migrationStatements(index),
