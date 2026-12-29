@@ -88,25 +88,25 @@ export default function ProdutosPage({ dataVersion, onSimularShopee, carregarCat
 
         {loading && <div className="empty loading-indicator">Carregando produtos…</div>}
 
-        {!loading && <table className="tabela">
+        {!loading && <div className="table-scroll"><table className="tabela web-card-table" role="table">
           <thead>
             <tr>
-              <th></th>
-              <th>Produto</th>
-              <th className="num">Pedidos</th>
-              <th className="num">Caixas</th>
-              <th className="num">Vendas</th>
-              <th className="num">Custo/caixa</th>
-              <th>Composição atual</th>
+              <th scope="col"></th>
+              <th scope="col">Produto</th>
+              <th scope="col" className="num">Pedidos</th>
+              <th scope="col" className="num">Caixas</th>
+              <th scope="col" className="num">Vendas</th>
+              <th scope="col" className="num">Custo/caixa</th>
+              <th scope="col">Composição atual</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {produtos.map((p) => (
-              <tr key={p.itemId}>
-                <td>
+              <tr key={p.itemId} role="row">
+                <td role="cell" className="web-card-thumbnail">
                   {p.imagemUrl && <img className="miniatura" src={p.imagemUrl} alt="" loading="lazy" />}
                 </td>
-                <td>
+                <td role="cell" className="web-card-title">
                   <div className="produto-nome">{p.nome}</div>
                   <small className="muted">
                     {p.variacoes > 0 && `${p.variacoes} variações`}
@@ -115,10 +115,10 @@ export default function ProdutosPage({ dataVersion, onSimularShopee, carregarCat
                     {p.ativo === false && ' · inativo na Shopee'}
                   </small>
                 </td>
-                <td className="num">{p.pedidos}</td>
-                <td className="num">{p.caixasVendidas.toLocaleString('pt-BR')}</td>
-                <td className="num">{BRL.format(p.vendas)}</td>
-                <td className="num">
+                <td role="cell" className="num" data-label="Pedidos">{p.pedidos}</td>
+                <td role="cell" className="num" data-label="Caixas">{p.caixasVendidas.toLocaleString('pt-BR')}</td>
+                <td role="cell" className="num" data-label="Vendas">{BRL.format(p.vendas)}</td>
+                <td role="cell" className="num" data-label="Custo por caixa">
                   {/* Zero aqui não é "de graça", é "nenhuma compra registrada". */}
                   {!p.custoPorCaixa ? (
                     <span className="muted" title="Registre as compras dos insumos para ver o custo">
@@ -128,7 +128,7 @@ export default function ProdutosPage({ dataVersion, onSimularShopee, carregarCat
                     BRL.format(p.custoPorCaixa)
                   )}
                 </td>
-                <td>
+                <td role="cell" className="web-card-wide" data-label="Composição atual">
                   {carregarCatalogo ? p.linhaNome ?? 'Padrão' : <select
                     value={p.linhaId ?? ''}
                     onChange={(e) => void mudarLinha(p.itemId, e.target.value)}
@@ -146,7 +146,7 @@ export default function ProdutosPage({ dataVersion, onSimularShopee, carregarCat
               </tr>
             ))}
           </tbody>
-        </table>}
+        </table></div>}
 
         {carregarCatalogo ? <p className="muted small">Catálogo sincronizado pelo aplicativo.</p> : <p className="muted small">
           A lista sai dos próprios pedidos — cada item vendido carrega o produto e a variação, então

@@ -1,3 +1,8 @@
+.web-app {
+  --muted: #5d6877;
+  --accent: #c04026;
+}
+
 .web-app .sidebar-footer {
   margin-top: auto;
   padding: 16px;
@@ -5,15 +10,42 @@
   line-height: 1.4;
 }
 
-@media (max-width: 760px) {
-  .web-app { display: block; }
-  .web-app .sidebar { position: static; width: 100%; min-height: auto; }
-  .web-app .sidebar nav { display: flex; flex-wrap: wrap; }
-  .web-app .sidebar nav button { flex: 1 0 auto; }
-  .web-app .sidebar-footer { display: none; }
-  .web-app .content { margin-left: 0; padding: 16px; }
+.web-app .content,
+.web-app .page,
+.web-app .cost-card,
+.web-app .costs-layout > *,
+.web-app .cadastro-layout > *,
+.web-app .cost-form-grid > *,
+.web-app .drawer-header > :first-child {
+  min-width: 0;
 }
 
+.web-app .page,
+.web-app .drawer {
+  overflow-wrap: anywhere;
+}
+
+.web-app :is(input, select, textarea, img, fieldset) { max-width: 100%; }
+.web-app :is(.abas, .form-actions, .variant-list > div, .orders-buyer-filter) { flex-wrap: wrap; }
+.web-app :is(.table-scroll, .report-table-wrap) { max-width: 100%; }
+.web-app .web-menu-toggle { display: none; }
+
+.web-order-link {
+  display: block;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: inherit;
+  text-align: left;
+  font-weight: 600;
+}
+
+.web-app .orders-table .block { display: block; margin-top: 3px; }
+.web-order-link:hover { text-decoration: underline; }
+.web-app :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.web-app .painel-page { display: grid; gap: 12px; }
+.web-app .painel-page > .page-header { margin-bottom: 0; }
 .painel-faixa { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
 .painel-faixa-cabecalho { display: flex; justify-content: space-between; gap: 20px; align-items: start; margin-bottom: 14px; }
 .painel-faixa-cabecalho h2 { font-size: 17px; margin: 0 0 3px; }
@@ -74,3 +106,160 @@
 .work-tip-icon { position: relative; color: var(--accent); font-size: 16px; cursor: help; }
 .work-tip-icon [role="tooltip"] { display: none; position: absolute; z-index: 5; bottom: calc(100% + 8px); left: -20px; width: min(320px, 75vw); padding: 9px 11px; border-radius: 7px; background: var(--text); color: var(--panel); font-size: 12px; line-height: 1.4; box-shadow: 0 5px 18px #0002; }
 .work-tip-icon:hover [role="tooltip"], .work-tip-icon:focus [role="tooltip"] { display: block; }
+
+
+@media (max-width: 1080px) {
+  .web-app .cadastro-layout { grid-template-columns: minmax(0, 1fr); }
+  .web-app .composicao-lista { max-height: 220px; overflow: auto; }
+  .web-app .composicao-parte-linha {
+    grid-template-columns: minmax(0, 1fr) minmax(140px, auto) auto auto;
+  }
+  .web-app .cost-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 850px) {
+  .web-app { display: block; height: auto; min-height: 100dvh; }
+  .web-app .sidebar {
+    position: sticky;
+    z-index: 5;
+    top: 0;
+    width: auto;
+    padding: 0 14px;
+  }
+  .web-navigation-header { display: flex; min-height: 56px; align-items: center; justify-content: space-between; gap: 8px; }
+  .web-app .logo { padding: 0; }
+  .web-app .web-menu-toggle {
+    display: inline-flex;
+    gap: 7px;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 11px;
+    border: 1px solid #535966;
+    border-radius: 8px;
+    background: transparent;
+    color: #fff;
+  }
+  .web-app .sidebar nav { display: none; }
+  .web-app .sidebar nav[data-open="true"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding-bottom: 12px;
+  }
+  .web-app .sidebar nav button { min-height: 44px; }
+  .web-app .sidebar-footer { display: none; }
+  .web-app .content { overflow: visible; }
+  .web-app .page { padding: 16px clamp(12px, 3vw, 24px) 24px; }
+  .web-app .page-header { flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
+  .web-app .page-header h1 { font-size: 20px; }
+  .web-app .search { width: min(100%, 420px); }
+  .web-app .empty { padding: 24px 14px; }
+  .web-app :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .web-app :is(.botao, .abas button, .status-tabs button, .form-actions button, .apagar, .load-more button),
+  .web-app .composicao-page button:not(.alert-close) {
+    min-height: 44px;
+  }
+  .web-app .section-toolbar { flex-wrap: wrap; gap: 8px; }
+  .web-app .report-section-head, .web-app .painel-faixa-cabecalho { flex-wrap: wrap; gap: 8px; }
+  .web-app .painel-faixa-resumo { justify-content: flex-start; white-space: normal; gap: 4px 9px; }
+  .web-app .painel-navegacao { grid-template-columns: 32px minmax(0, 1fr) 32px; }
+  .web-app .painel-dias { scroll-snap-type: x proximity; }
+  .web-app .painel-dia { scroll-snap-align: start; }
+  .web-app .report-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+  .web-app .report-kpi { padding: 10px; }
+  .web-app .report-kpi strong { font-size: 19px; }
+  .web-app .drawer {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: 0 14px max(16px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+  .web-app .drawer-header {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    padding: max(10px, env(safe-area-inset-top)) 0 8px;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .web-app .drawer .close-btn { min-height: 44px; min-width: 44px; flex: 0 0 auto; }
+}
+
+@media (max-width: 640px) {
+  .web-app :is(.cost-card, .composicao-detalhe, .report-section, .report-filters, .painel-faixa) { padding: 12px; }
+  .web-app :is(.cost-form-grid, .crud-form, .pricing-drawer .pricing-fields, .commercial-pricing-drawer .cost-form-grid) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .web-app :is(.form-linha, .form-compra) > :is(input:not(.curto), select, label) { flex: 1 1 140px; min-width: 0; }
+  .web-app .report-filters label { flex: 1 1 140px; min-width: 0; }
+  .web-app :is(.report-filters, .commercial-price-form) > button { width: 100%; }
+  .web-app .composicao-parte-linha {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .web-app .composicao-parte-linha > span:first-child { grid-column: 1 / -1; font-weight: 600; }
+  .web-app .composicao-parte-linha > :nth-child(2) { grid-column: 1 / -1; }
+  .web-app :is(.cost-preview, .item-details) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .web-app .cost-summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+  .web-app .commercial-size-actions { justify-content: flex-start; gap: 6px; }
+  .web-app .composicao-page .commercial-product { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+  .web-app .operation-status { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: calc(100% - 24px); }
+
+  .web-app .web-card-table {
+    display: block;
+    border: 0;
+    background: none;
+    overflow: visible;
+  }
+  .web-app .web-card-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .web-app .web-card-table tbody { display: grid; gap: 10px; }
+  .web-app .web-card-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+  }
+  .web-app .web-card-table td { min-width: 0; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .web-app .web-card-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    font-size: 12px;
+    color: #596474;
+  }
+  .web-app .web-card-table :is(.web-card-title, .web-card-wide) { grid-column: 1 / -1; }
+  .web-app .web-card-table .web-card-title { font-weight: 600; }
+  .web-app .orders-table .web-card-title small { display: block; font-weight: 400; }
+  .web-app .painel-navegacao { grid-template-columns: minmax(0, 1fr) 44px 44px; }
+  .web-app .painel-dias { grid-area: 1 / 1 / 2 / -1; }
+  .web-app .painel-seta {
+    grid-row: 2;
+    min-height: 44px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .web-app .painel-seta:first-child { grid-column: 2; }
+  .web-app .painel-seta:last-child { grid-column: 3; }
+  .web-app .web-card-table .web-card-thumbnail { display: none; }
+  .web-app .web-card-table .web-card-action > button { width: 100%; }
+  .web-app .web-card-table .col-produto { max-width: none; }
+  .web-app .web-card-table .produto-nome { white-space: normal; }
+  .web-app .web-card-table .web-order-link { min-height: 44px; color: #a9341c; }
+}

@@ -86,7 +86,7 @@ export default function ManagementReportPage({ onOpenBuyer }: { onOpenBuyer: (us
   return <div className="page report-page">
     <header className="page-header"><div><h1>Relatório gerencial</h1><p className="muted">Vendas, operação, recebimentos e Shopee Ads</p></div></header>
     <section className="report-filters">
-      <label>Período<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
+      <label>Período<select aria-label="Período" value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
         <option value="hoje">Hoje</option><option value="estaSemana">Esta semana</option>
         <option value="ultimos7">Últimos 7 dias</option><option value="esteMes">Este mês</option>
         <option value="ultimos30">Últimos 30 dias</option><option value="esteAno">Este ano</option>
@@ -164,7 +164,7 @@ export default function ManagementReportPage({ onOpenBuyer }: { onOpenBuyer: (us
         </div>
       </section>
       <section className="report-section"><h2>{monthly ? 'Resumo por mês' : 'Resumo por dia'}</h2>
-        <div className="report-table-wrap"><table className="tabela report-table"><thead><tr><th>{monthly ? 'Mês' : 'Dia'}</th><th className="num">Pedidos</th><th className="num">Cancelados</th><th className="num">Faturado</th><th className="num">Líquido</th><th className="num">Despachos</th><th className="num">Recebimentos</th><th className="num">Recebido</th><th className="num">Ads</th></tr></thead>
+        <div className="report-table-wrap" role="region" aria-label="Resumo do período" tabIndex={0}><table className="tabela report-table"><thead><tr><th>{monthly ? 'Mês' : 'Dia'}</th><th className="num">Pedidos</th><th className="num">Cancelados</th><th className="num">Faturado</th><th className="num">Líquido</th><th className="num">Despachos</th><th className="num">Recebimentos</th><th className="num">Recebido</th><th className="num">Ads</th></tr></thead>
           <tbody>{rows.map((row) => <tr key={row.data}><td>{monthly ? row.data.slice(5, 7) + '/' + row.data.slice(0, 4) : dateLabel(row.data)}</td>
             <td className="num">{NUM.format(row.pedidos)}</td><td className="num">{NUM.format(row.cancelados)}</td><td className="num">{BRL.format(row.faturado)}</td>
             <td className="num">{BRL.format(row.liquido)}</td><td className="num">{NUM.format(row.despachados)}</td>

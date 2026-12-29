@@ -26,38 +26,38 @@ export function ShopeePricingTable({
 }): React.JSX.Element {
   return (
     <div className="table-scroll">
-      <table className="tabela pricing-table">
+      <table className="tabela pricing-table web-card-table" role="table">
         <thead>
           <tr>
-            <th>{colunaItem}</th>
-            {avulsas ? <th className="num">Custo por peça</th> : (
+            <th scope="col">{colunaItem}</th>
+            {avulsas ? <th scope="col" className="num">Custo por peça</th> : (
               <>
-                <th className="num">Preço de cadastro</th>
-                <th className="num">Taxa Shopee</th>
-                <th className="num" title="Repasse estimado da Shopee por kit">Líquido a receber</th>
-                <th className="num">Custo do kit</th>
-                <th className="num" title="Líquido a receber menos o custo do kit">Lucro estimado</th>
+                <th scope="col" className="num">Preço de cadastro</th>
+                <th scope="col" className="num">Taxa Shopee</th>
+                <th scope="col" className="num" title="Repasse estimado da Shopee por kit">Líquido a receber</th>
+                <th scope="col" className="num">Custo do kit</th>
+                <th scope="col" className="num" title="Líquido a receber menos o custo do kit">Lucro estimado</th>
               </>
             )}
-            <th className="num">Ação</th>
+            <th scope="col" className="num">Ação</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {itens.map((item) => {
             const preco = precos.get(item.id)
             const simulacao = preco && 'fullPrice' in preco ? preco : null
-            return <tr key={item.id}>
-              <td>
+            return <tr key={item.id} role="row">
+              <td role="cell" className="web-card-title">
                 {nomeItem(item)}
                 {(item.custoIncompleto || (!avulsas && item.envioPorPedido?.custoIncompleto)) && <small className="tag suave pricing-status">
                   {item.custoEstimado === null ? 'Pendente' : 'Parcial'}
                 </small>}
               </td>
               {avulsas ? (
-                <td className="num"><strong>{formatCost(item.custoEstimado, UNIT_COST)}</strong></td>
+                <td role="cell" className="num" data-label="Custo por peça"><strong>{formatCost(item.custoEstimado, UNIT_COST)}</strong></td>
               ) : (
                 <>
-                  <td className="num">
+                  <td role="cell" className="num" data-label="Preço de cadastro">
                     {preco && 'erro' in preco
                       ? <span className="muted" title={preco.erro}>Indisponível</span>
                       : <strong>{formatCost(simulacao?.fullPrice ?? null)}</strong>}
@@ -65,19 +65,19 @@ export function ShopeePricingTable({
                       <div className="muted small">Venda {formatCost(simulacao.current.finalBuyerPrice)}</div>
                     )}
                   </td>
-                  <td className="num">
+                  <td role="cell" className="num" data-label="Taxa Shopee">
                     {formatCost(simulacao?.current.commissionAmount ?? null)}
                     {simulacao && simulacao.current.pixSubsidyAmount > 0 && (
                       <div className="muted small">Subsídio Pix: {formatCost(simulacao.current.pixSubsidyAmount)}</div>
                     )}
                   </td>
-                  <td className="num">{formatCost(simulacao?.current.netAmount ?? null)}</td>
-                  <td className="num"><strong>{formatCost(item.custoEstimado === null ? null
+                  <td role="cell" className="num" data-label="Líquido a receber">{formatCost(simulacao?.current.netAmount ?? null)}</td>
+                  <td role="cell" className="num" data-label="Custo do kit"><strong>{formatCost(item.custoEstimado === null ? null
                     : item.custoEstimado + (incluirEnvio ? item.envioPorPedido?.custoEstimado ?? 0 : 0))}</strong></td>
-                  <td className="num">{formatCost(simulacao?.profit ?? null)}</td>
+                  <td role="cell" className="num" data-label="Lucro estimado">{formatCost(simulacao?.profit ?? null)}</td>
                 </>
               )}
-              <td className="num">
+              <td role="cell" className="num web-card-wide web-card-action">
                 {renderAcao(item)}
               </td>
             </tr>

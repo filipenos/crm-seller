@@ -40,7 +40,7 @@ function FaixaDias({ titulo, descricao, dias, hoje, avisoPrazo, offset, loading,
     </div>
     <div className="painel-navegacao" aria-busy={loading}>
       <button type="button" className="painel-seta" aria-label={`Voltar um dia: ${titulo}`} disabled={loading || offset <= -3650} onClick={() => onNavigate(-1)}>‹</button>
-      <div className="painel-dias">
+      <div className="painel-dias" role="group" aria-label={`Dias em ${titulo}`}>
       {dias.map((dia) => <article className={`painel-dia ${dia.data === hoje ? 'hoje' : ''}`} key={dia.data}
         role="button" tabIndex={loading ? -1 : 0} aria-label={`Ver ${dia.pedidos} pedidos de ${formatDate(dia.data)} em ${titulo}`}
         onClick={() => { if (!loading) onOpenDay(dia.data) }}
